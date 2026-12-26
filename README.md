@@ -1,3 +1,42 @@
+# Lemuroid RG477M — Community Edition
+
+An unofficial modification of Lemuroid for the Anbernic RG477M.
+
+## Custom features
+
+- Function + R1: Quick save.
+- Function + L1: Quick load.
+- R2: Toggle fast-forward on supported systems.
+- BACK: Open the in-game menu.
+- Dedicated Sega CD / Mega CD category and icon.
+- No root required.
+
+## Download
+
+[Download Community Edition](https://github.com/oalberto52/Lemuroid-RG477M/releases/tag/v1.0-community)
+
+This is an experimental ARM64 pre-release.
+
+BIOS files and game ROMs are not included.
+
+## Credits
+
+Full credit to [Swordfish90](https://github.com/Swordfish90)
+and all Lemuroid contributors.
+
+RG477M modifications by oalberto52.
+
+Original project:
+https://github.com/Swordfish90/Lemuroid
+
+Licensed under GPL-3.0.
+
+Special thanks to Libretro and all emulator core developers.
+
+---
+
+## Original Lemuroid documentation
+
 # Lemuroid
 
 [<img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png"
