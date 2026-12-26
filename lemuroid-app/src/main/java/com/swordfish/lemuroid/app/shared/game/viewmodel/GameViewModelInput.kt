@@ -326,7 +326,7 @@ class GameViewModelInput(
                 val bindKeyCode = bindings(device)[InputKey(keyCode)]?.keyCode ?: keyCode
 
                 if (port == 0) {
-                    if (bindKeyCode == KeyEvent.KEYCODE_BUTTON_MODE && action == KeyEvent.ACTION_DOWN) {
+                    if ((keyCode == KeyEvent.KEYCODE_BACK || bindKeyCode == KeyEvent.KEYCODE_BUTTON_MODE) && action == KeyEvent.ACTION_DOWN) {
                         sideEffects.showMenu(tilt, this)
                         return@safeCollect
                     }

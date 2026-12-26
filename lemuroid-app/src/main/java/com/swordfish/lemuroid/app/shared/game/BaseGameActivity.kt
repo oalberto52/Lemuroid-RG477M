@@ -91,6 +91,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
 
     private val startGameTime = System.currentTimeMillis()
     private var finishTriggered = false
+    private var hotkeyPressed = false
+    private var fastForwardHeld = false
+    private val consumedHotkeys = mutableSetOf<Int>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -295,6 +298,64 @@ abstract class BaseGameActivity : ImmersiveActivity() {
 
     private fun performToggleFastForward() {
         baseGameScreenViewModel.toggleFastForward()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val key = event.keyCode
+
+        if (key == KeyEvent.KEYCODE_F10) {
+            hotkeyPressed = event.action == KeyEvent.ACTION_DOWN
+            return true
+        }
+
+        if (key == KeyEvent.KEYCODE_BUTTON_R2 && system.fastForwardSupport) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                performToggleFastForward()
+            }
+            return true
+        }
+
+        if (key == KeyEvent.KEYCODE_BUTTON_R1 ||
+            key == KeyEvent.KEYCODE_BUTTON_L1
+        ) {
+            if (event.action == KeyEvent.ACTION_UP &&
+                consumedHotkeys.remove(key)
+            ) {
+                return true
+            }
+
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (key in consumedHotkeys) return true
+
+                if (hotkeyPressed && event.repeatCount == 0) {
+                    consumedHotkeys.add(key)
+                    val state = baseGameScreenViewModel.state.value
+
+                    if (state.session == SessionState.Ready && !state.busy) {
+                        if (key == KeyEvent.KEYCODE_BUTTON_R1) {
+                            performSaveQuickSave()
+                        } else {
+                            performLoadQuickSave()
+                        }
+                    }
+                    return true
+                }
+            }
+        }
+
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onPause() {
+        hotkeyPressed = false
+        consumedHotkeys.clear()
+
+        if (fastForwardHeld) {
+            fastForwardHeld = false
+            LibretroDroidSession.frameSpeed = 1
+        }
+
+        super.onPause()
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {

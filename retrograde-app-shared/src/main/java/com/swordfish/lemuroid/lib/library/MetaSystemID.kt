@@ -25,7 +25,12 @@ enum class MetaSystemID(
     GENESIS(
         R.string.game_system_title_genesis,
         R.drawable.game_system_genesis,
-        listOf(SystemID.GENESIS, SystemID.SEGACD),
+        listOf(SystemID.GENESIS),
+    ),
+    SEGACD(
+        R.string.game_system_title_scd,
+        R.drawable.game_system_scd,
+        listOf(SystemID.SEGACD),
     ),
     GB(
         R.string.game_system_title_gb,
@@ -141,7 +146,7 @@ enum class MetaSystemID(
                 SystemID.GBC -> GBC
                 SystemID.GBA -> GBA
                 SystemID.GENESIS -> GENESIS
-                SystemID.SEGACD -> GENESIS
+                SystemID.SEGACD -> SEGACD
                 SystemID.GG -> GG
                 SystemID.N64 -> N64
                 SystemID.GCN -> GCN
