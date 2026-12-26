@@ -19,6 +19,10 @@ This is an experimental ARM64 pre-release.
 
 BIOS files and game ROMs are not included.
 
+## Build from source
+
+[Windows build instructions](BUILD.md)
+
 ## Credits
 
 Full credit to [Swordfish90](https://github.com/Swordfish90)
