@@ -2,13 +2,19 @@ package com.swordfish.lemuroid.app.mobile.feature.gamemenu.coreoptions
 
 import android.content.Context
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -23,6 +29,8 @@ import com.swordfish.lemuroid.app.utils.android.settings.LemuroidSettingsSwitch
 import com.swordfish.lemuroid.app.utils.android.settings.booleanPreferenceState
 import com.swordfish.lemuroid.app.utils.android.settings.indexPreferenceState
 import com.swordfish.lemuroid.lib.core.CoreVariablesManager
+import com.swordfish.lemuroid.lib.library.db.entity.Game
+import com.swordfish.lemuroid.lib.library.SystemCoreConfig
 
 @Composable
 fun GameMenuCoreOptionsScreen(
@@ -38,42 +46,78 @@ fun GameMenuCoreOptionsScreen(
             gameMenuRequest.coreOptions + gameMenuRequest.advancedCoreOptions
         }
 
+    val game = gameMenuRequest.game
+    val config = gameMenuRequest.coreConfig
+    val options = remember(allOptions) { allOptions.filter { it.getEntriesValues().isNotEmpty() } }
+    var perGame by remember(game.fileUri) { mutableStateOf(true) }
+    var ready by remember(gameMenuRequest) { mutableStateOf(false) }
+    var revision by remember(gameMenuRequest) { mutableStateOf(0) }
+
+    LaunchedEffect(gameMenuRequest) {
+        CoreOptionsPreferenceHelper.rememberDefaults(context, game, config, options)
+        ready = true
+    }
+
     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-        CoreOptions(gameMenuRequest.game.systemId, allOptions, context)
+        if (ready && options.isNotEmpty()) {
+            Row {
+                TextButton(onClick = { perGame = true }, enabled = !perGame) {
+                    Text(stringResource(R.string.core_profile_game))
+                }
+                TextButton(onClick = { perGame = false }, enabled = perGame) {
+                    Text(stringResource(R.string.core_profile_global))
+                }
+            }
+            LemuroidSettingsGroup(
+                title = { Text(stringResource(if (perGame) R.string.core_profile_game else R.string.core_profile_global)) },
+            ) {
+                if (perGame) {
+                    TextButton(onClick = {
+                        CoreOptionsPreferenceHelper.resetGameOptions(context, game, config, options)
+                        revision++
+                    }) { Text(stringResource(R.string.core_profile_reset)) }
+                }
+                key(perGame, revision) {
+                    CoreOptions(game, config, options, context, perGame)
+                }
+            }
+        }
         ControllersOptions(gameMenuRequest, maxOf(1, connectedGamePads), context)
     }
 }
 
 @Composable
 private fun CoreOptions(
-    systemID: String,
+    game: Game,
+    config: SystemCoreConfig,
     coreOptions: List<LemuroidCoreOption>,
     context: Context,
+    perGame: Boolean,
 ) {
-    if (coreOptions.isEmpty()) {
-        return
-    }
-
     for (coreOption in coreOptions) {
-        if (coreOption.getEntriesValues().toSet() == CoreOptionsPreferenceHelper.BOOLEAN_SET) {
+        val values = coreOption.getEntriesValues()
+        val globalValue = CoreOptionsPreferenceHelper.globalValue(context, coreOption, game, config)
+        val globalKey = CoreVariablesManager.computeSharedPreferenceKey(coreOption.getKey(), game.systemId)
+        if (perGame) {
+            LemuroidSettingsList(
+                title = { Text(text = coreOption.getDisplayName(context)) },
+                items = listOf(stringResource(R.string.core_profile_inherit)) + coreOption.getEntries(context),
+                state = indexPreferenceState(
+                    CoreOptionsPreferenceHelper.gameKey(coreOption, game, config),
+                    CoreVariablesManager.INHERIT_GLOBAL,
+                    listOf(CoreVariablesManager.INHERIT_GLOBAL) + values,
+                ),
+            )
+        } else if (values.toSet() == CoreOptionsPreferenceHelper.BOOLEAN_SET) {
             LemuroidSettingsSwitch(
-                state =
-                    booleanPreferenceState(
-                        CoreVariablesManager.computeSharedPreferenceKey(coreOption.getKey(), systemID),
-                        coreOption.getCurrentValue() == "enabled",
-                    ),
+                state = booleanPreferenceState(globalKey, globalValue == "enabled"),
                 title = { Text(text = coreOption.getDisplayName(context)) },
             )
         } else {
             LemuroidSettingsList(
                 title = { Text(text = coreOption.getDisplayName(context)) },
                 items = coreOption.getEntries(context),
-                state =
-                    indexPreferenceState(
-                        CoreVariablesManager.computeSharedPreferenceKey(coreOption.getKey(), systemID),
-                        coreOption.getEntriesValues()[coreOption.getCurrentIndex()],
-                        coreOption.getEntriesValues(),
-                    ),
+                state = indexPreferenceState(globalKey, globalValue, values),
             )
         }
     }

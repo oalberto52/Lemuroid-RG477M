@@ -51,7 +51,7 @@ import timber.log.Timber
 
 class BaseGameScreenViewModel(
     private val appContext: Context,
-    game: Game,
+    private val game: Game,
     private val settingsManager: SettingsManager,
     inputDeviceManager: InputDeviceManager,
     controllerConfigsManager: ControllerConfigsManager,
@@ -298,7 +298,9 @@ class BaseGameScreenViewModel(
 
     internal suspend fun updateCoreVariables() {
         try {
-            val options = coreVariablesManager.getOptionsForCore(system.id, systemCoreConfig)
+            val options = coreVariablesManager.getOptionsForCore(
+                system.id, systemCoreConfig, game.fileUri, restoreInherited = true,
+            )
             val variables =
                 options
                     .map { Variable(it.key, it.value) }

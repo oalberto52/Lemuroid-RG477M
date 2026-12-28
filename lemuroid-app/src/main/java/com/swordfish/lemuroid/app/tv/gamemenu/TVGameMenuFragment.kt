@@ -80,7 +80,8 @@ class TVGameMenuFragment(
 
         CoreOptionsPreferenceHelper.addPreferences(
             coreOptionsScreen,
-            game.systemId,
+            game,
+            systemCoreConfig,
             coreOptions.toList(),
             advancedCoreOptions.toList(),
         )

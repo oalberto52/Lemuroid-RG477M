@@ -1,9 +1,11 @@
 package com.swordfish.lemuroid.lib.core
 
 import com.swordfish.lemuroid.common.preferences.SharedPreferencesProvider
+import com.swordfish.lemuroid.lib.library.CoreID
+import java.security.MessageDigest
 import com.swordfish.lemuroid.lib.library.SystemCoreConfig
 import com.swordfish.lemuroid.lib.library.SystemID
-import java.security.InvalidParameterException
+
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -13,53 +15,55 @@ class CoreVariablesManager(
     suspend fun getOptionsForCore(
         systemID: SystemID,
         systemCoreConfig: SystemCoreConfig,
-    ): List<CoreVariable> {
-        val defaultMap = convertCoreVariablesToMap(systemCoreConfig.defaultSettings)
-        val coreVariables = retrieveCustomCoreVariables(systemID, systemCoreConfig)
-        val coreVariablesMap = defaultMap + convertCoreVariablesToMap(coreVariables)
-        return convertMapToCoreVariables(coreVariablesMap)
-    }
-
-    private fun convertMapToCoreVariables(variablesMap: Map<String, String>): List<CoreVariable> =
-        variablesMap.entries.map {
-            CoreVariable(it.key, it.value)
-        }
-
-    private fun convertCoreVariablesToMap(coreVariables: List<CoreVariable>): Map<String, String> =
-        coreVariables.associate {
-            it.key to it.value
-        }
-
-    private suspend fun retrieveCustomCoreVariables(
-        systemID: SystemID,
-        systemCoreConfig: SystemCoreConfig,
-    ): List<CoreVariable> =
-        withContext(Dispatchers.IO) {
-            val exposedKeys = systemCoreConfig.exposedSettings
-            val exposedAdvancedKeys = systemCoreConfig.exposedAdvancedSettings
-
-            val requestedKeys =
-                (exposedKeys + exposedAdvancedKeys)
-                    .map { it.key }
-                    .map { computeSharedPreferenceKey(it, systemID.dbname) }
-
-            sharedPreferences
-                .get()
-                .all
-                .filter { it.key in requestedKeys }
-                .map { (key, value) ->
-                    val result =
-                        when (value!!) {
-                            is Boolean -> if (value as Boolean) "enabled" else "disabled"
-                            is String -> value as String
-                            else -> throw InvalidParameterException("Invalid setting in SharedPreferences")
-                        }
-                    CoreVariable(computeOriginalKey(key, systemID.dbname), result)
+        gameUri: String? = null,
+        restoreInherited: Boolean = false,
+    ): List<CoreVariable> = withContext(Dispatchers.IO) {
+        val values = sharedPreferences.get().all
+        val result = systemCoreConfig.defaultSettings.associate { it.key to it.value }.toMutableMap()
+        val keys = (systemCoreConfig.exposedSettings + systemCoreConfig.exposedAdvancedSettings)
+            .map { it.key }.distinct()
+        for (key in keys) {
+            readOption(values[computeSharedPreferenceKey(key, systemID.dbname)])?.let {
+                result[key] = it
+            }
+            if (gameUri != null) {
+                val gameKey = computeGamePreferenceKey(key, systemID.dbname, systemCoreConfig.coreID, gameUri)
+                val localValue = readOption(values[gameKey])
+                if (localValue != null && localValue != INHERIT_GLOBAL) {
+                    result[key] = localValue
+                } else if (restoreInherited && localValue == INHERIT_GLOBAL && key !in result) {
+                    // A core default may not be listed in Lemuroid's defaultSettings.
+                    // Use the native value captured before the first override in this game.
+                    readOption(values[computeBaselineKey(gameKey)])?.let { result[key] = it }
                 }
+            }
         }
+        result.map { CoreVariable(it.key, it.value) }
+    }
 
     companion object {
         private const val RETRO_OPTION_PREFIX = "cv"
+        const val INHERIT_GLOBAL = "__lemuroid_inherit_global__"
+
+        fun computeGamePreferenceKey(
+            variable: String,
+            systemID: String,
+            coreID: CoreID,
+            gameUri: String,
+        ): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(gameUri.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            return "cv_game_${systemID}_${coreID.libretroFileName}_${digest}_$variable"
+        }
+
+        fun computeBaselineKey(gamePreferenceKey: String): String = "baseline_$gamePreferenceKey"
+
+        fun readOption(value: Any?): String? = when (value) {
+            is Boolean -> if (value) "enabled" else "disabled"
+            is String -> value
+            else -> null
+        }
 
         fun computeSharedPreferenceKey(
             retroVariableName: String,

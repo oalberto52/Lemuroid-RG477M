@@ -65,6 +65,10 @@ android {
         // Include cores in the final apk
         create("bundle") {
             dimension = "cores"
+            ndk {
+                abiFilters.clear()
+                abiFilters.add("arm64-v8a")
+            }
         }
 
         // Download cores on demand (from GooglePlay or GitHub)

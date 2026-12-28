@@ -260,4 +260,15 @@
     <string name="background_cores_progress">%1$d of %2$d cores ready</string>
     <string name="background_sync_progress">%1$d files transferred</string>
     <string name="background_open_play">Open Google Play</string>
+    <string name="settings_bios_import_category">BIOS Import</string>
+    <string name="settings_bios_import_folder">Import BIOS from folder</string>
+    <string name="settings_bios_select_folder">Select your BIOS directory</string>
+    <string name="settings_bios_importing">Importing BIOS...</string>
+    <string name="settings_bios_import_result">Imported: %1$d | Skipped: %2$d</string>
+    <string name="settings_bios_import_error">BIOS import failed: %1$s</string>
+    <string name="settings_bios_folder_error">Unable to open BIOS folder</string>
+    <string name="core_profile_game">This game only</string>
+    <string name="core_profile_global">Global settings</string>
+    <string name="core_profile_inherit">Use global setting</string>
+    <string name="core_profile_reset">Restore global settings</string>
 </resources>

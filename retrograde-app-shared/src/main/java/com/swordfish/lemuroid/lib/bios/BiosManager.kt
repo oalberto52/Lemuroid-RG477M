@@ -54,7 +54,11 @@ class BiosManager(
         Timber.i("Pruning old bios files")
         SUPPORTED_BIOS
             .map { File(directoriesManager.getSystemDirectory(), it.libretroFileName) }
-            .filter { it.lastModified() < normalizeTimestamp(timestampMs) }
+            .filter { file ->
+                file.isFile &&
+                    file.lastModified() < normalizeTimestamp(timestampMs) &&
+                    !isValidInstalledBios(file)
+            }
             .forEach {
                 Timber.d("Pruning old bios file: ${it.path}")
                 it.safeDelete()
@@ -93,6 +97,83 @@ class BiosManager(
         biosFile.setLastModified(normalizeTimestamp(timestampMs))
         return true
     }
+
+    @Synchronized
+    fun importDedicatedBios(
+        name: String,
+        inputStream: InputStream,
+        timestampMs: Long,
+    ): Boolean {
+        val data = inputStream.use {
+            val output = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+
+            while (true) {
+                val count = it.read(buffer)
+                if (count == -1) break
+
+                total += count
+                if (total > 16 * 1024 * 1024) return false
+
+                output.write(buffer, 0, count)
+            }
+
+            output.toByteArray()
+        }
+
+        if (data.size > 16 * 1024 * 1024) return false
+
+        val md5 = java.security.MessageDigest
+            .getInstance("MD5")
+            .digest(data)
+            .joinToString("") { "%02X".format(it.toInt() and 0xFF) }
+
+        val bios = SUPPORTED_BIOS.firstOrNull {
+            it.md5.equals(md5, ignoreCase = true)
+        } ?: run {
+            Timber.w("Unrecognized BIOS: $name MD5=$md5")
+            return false
+        }
+
+        val destination = File(
+            directoriesManager.getSystemDirectory(),
+            bios.libretroFileName,
+        )
+
+        destination.parentFile?.mkdirs()
+        val temporary = File(destination.parentFile, destination.name + ".tmp")
+
+        try {
+            temporary.writeBytes(data)
+            check(temporary.renameTo(destination))
+            destination.setLastModified(normalizeTimestamp(timestampMs))
+        } finally {
+            temporary.delete()
+        }
+
+        Timber.i("Dedicated BIOS imported: ${bios.libretroFileName}")
+        return true
+    }
+
+    private fun isValidInstalledBios(file: File): Boolean =
+        runCatching {
+            if (file.length() > 16L * 1024 * 1024) {
+                false
+            } else {
+                val md5 = java.security.MessageDigest
+                    .getInstance("MD5")
+                    .digest(file.readBytes())
+                    .joinToString("") { "%02X".format(it.toInt() and 0xFF) }
+
+                SUPPORTED_BIOS.any {
+                    File(
+                        directoriesManager.getSystemDirectory(),
+                        it.libretroFileName,
+                    ) == file && it.md5.equals(md5, ignoreCase = true)
+                }
+            }
+        }.getOrDefault(false)
 
     private fun normalizeTimestamp(timestamp: Long) = (timestamp / 1000) * 1000
 

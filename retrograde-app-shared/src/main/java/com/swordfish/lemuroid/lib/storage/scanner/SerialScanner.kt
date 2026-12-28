@@ -7,7 +7,9 @@ import com.swordfish.lemuroid.common.kotlin.megaBytes
 import com.swordfish.lemuroid.common.kotlin.startsWithAny
 import com.swordfish.lemuroid.lib.library.SystemID
 import timber.log.Timber
+import java.io.FileInputStream
 import java.io.InputStream
+import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -18,6 +20,7 @@ object SerialScanner {
     data class DiskInfo(
         val serial: String?,
         val systemID: SystemID?,
+        val playStationBootVerified: Boolean = false,
     )
 
     private val MAGIC_NUMBERS =
@@ -103,26 +106,57 @@ object SerialScanner {
         inputStream: InputStream,
     ): DiskInfo {
         Timber.d("Extracting disk info for $fileName")
+        val readAt = createDiscReader(inputStream)
         inputStream.buffered(READ_BUFFER_SIZE).use {
             return when (FileUtils.extractExtension(fileName)) {
                 "pbp" -> extractInfoForPBP(it)
-                "iso", "bin", "gcm" -> standardExtractInfo(it)
+                "iso", "bin", "gcm" -> standardExtractInfo(it, readAt)
                 "3ds" -> extractInfoFor3DS(it)
                 else -> DiskInfo(null, null)
             }
         }
     }
 
-    private fun standardExtractInfo(openedStream: InputStream): DiskInfo {
+    private fun createDiscReader(inputStream: InputStream): ((Long, Int) -> ByteArray?)? {
+        if (inputStream !is FileInputStream) return null
+        return runCatching {
+            val channel = inputStream.channel
+            val start = channel.position()
+            val readAt: (Long, Int) -> ByteArray? = { offset, count ->
+                runCatching {
+                    val buffer = ByteBuffer.allocate(count)
+                    var position = start + offset
+                    while (buffer.hasRemaining()) {
+                        val n = channel.read(buffer, position)
+                        check(n > 0) { "Incomplete disc read" }
+                        position += n
+                    }
+                    buffer.array()
+                }.getOrNull()
+            }
+            readAt
+        }.getOrNull()
+    }
+
+    private fun standardExtractInfo(
+        openedStream: InputStream,
+        readAt: ((Long, Int) -> ByteArray?)?,
+    ): DiskInfo {
         openedStream.mark(READ_BUFFER_SIZE)
-        val header = readByteArray(openedStream, ByteArray(READ_BUFFER_SIZE))
+        val buffer = ByteArray(READ_BUFFER_SIZE)
+        var total = 0
+        while (total < buffer.size) {
+            val count = openedStream.read(buffer, total, buffer.size - total)
+            if (count <= 0) break
+            total += count
+        }
+        val header = buffer.copyOf(total)
 
         val headerSystem =
             MAGIC_NUMBERS
                 .firstOrNull {
-                    header
-                        .copyOfRange(it.offset, it.offset + it.numbers.size)
-                        .contentEquals(it.numbers)
+                    it.offset + it.numbers.size <= header.size &&
+                        header.copyOfRange(it.offset, it.offset + it.numbers.size).contentEquals(it.numbers)
                 }
                 ?.systemID
 
@@ -135,13 +169,9 @@ object SerialScanner {
                 runCatching { extractInfoForSegaCD(openedStream) }
                     .getOrDefault(DiskInfo(null, SystemID.SEGACD))
 
-            SystemID.PSX ->
-                runCatching { extractInfoForPlayStationDisc(header, openedStream) }
-                    .getOrDefault(DiskInfo(null, SystemID.PSX))
-
-            SystemID.PS2 ->
-                runCatching { extractInfoForPlayStationDisc(header, openedStream) }
-                    .getOrDefault(DiskInfo(null, SystemID.PS2))
+            SystemID.PSX, SystemID.PS2 ->
+                runCatching { PlayStationDiscScanner.extractInfo(header, openedStream, readAt) }
+                    .getOrNull() ?: DiskInfo(null, headerSystem)
 
             SystemID.PSP ->
                 runCatching { extractInfoForPSP(openedStream) }
@@ -151,15 +181,10 @@ object SerialScanner {
                 runCatching { extractInfoForGameCube(openedStream) }
                     .getOrDefault(DiskInfo(null, SystemID.GCN))
 
-            else -> DiskInfo(null, null)
+            else ->
+                runCatching { PlayStationDiscScanner.extractInfo(header, openedStream, readAt) }
+                    .getOrNull() ?: DiskInfo(null, null)
         }
-    }
-
-    private fun extractInfoForPlayStationDisc(
-        header: ByteArray,
-        openedStream: InputStream,
-    ): DiskInfo {
-        return PlayStationDiscScanner.extractInfo(header, openedStream)!!
     }
 
     private fun extractInfoForGameCube(openedStream: InputStream): DiskInfo {

@@ -182,4 +182,15 @@
     <string name="tilt_configuration_buttons_l_r">L - R</string>
     <string name="tilt_configuration_buttons_l1_r1">L1 - R1</string>
     <string name="tilt_configuration_buttons_l2_r2">L2 - R2</string>
+    <string name="settings_bios_import_category">Importación de BIOS</string>
+    <string name="settings_bios_import_folder">Importar BIOS desde carpeta</string>
+    <string name="settings_bios_select_folder">Selecciona tu carpeta de BIOS</string>
+    <string name="settings_bios_importing">Importando BIOS...</string>
+    <string name="settings_bios_import_result">Importadas: %1$d | Omitidas: %2$d</string>
+    <string name="settings_bios_import_error">Error al importar BIOS: %1$s</string>
+    <string name="settings_bios_folder_error">No se pudo abrir la carpeta de BIOS</string>
+    <string name="core_profile_game">Solo este juego</string>
+    <string name="core_profile_global">Ajustes globales</string>
+    <string name="core_profile_inherit">Usar ajuste global</string>
+    <string name="core_profile_reset">Restaurar ajustes globales</string>
 </resources>

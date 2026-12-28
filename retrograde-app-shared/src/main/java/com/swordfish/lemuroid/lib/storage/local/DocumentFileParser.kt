@@ -3,6 +3,7 @@ package com.swordfish.lemuroid.lib.storage.local
 import android.content.Context
 import com.swordfish.lemuroid.common.kotlin.calculateCrc32
 import com.swordfish.lemuroid.common.kotlin.toStringCRC32
+import com.swordfish.lemuroid.lib.library.SystemID
 import com.swordfish.lemuroid.lib.storage.BaseStorageFile
 import com.swordfish.lemuroid.lib.storage.StorageFile
 import com.swordfish.lemuroid.lib.storage.scanner.SerialScanner
@@ -80,6 +81,21 @@ object DocumentFileParser {
                 null
             }
 
+        val inPs2Folder = baseStorageFile.uri.path
+            ?.substringBeforeLast('/')
+            ?.split('/', ':')
+            ?.any { it.equals("ps2", ignoreCase = true) } == true
+        val resolvedSystem =
+            if (baseStorageFile.extension.equals("iso", ignoreCase = true) &&
+                inPs2Folder && diskInfo != null &&
+                diskInfo.systemID == SystemID.PSX && !diskInfo.playStationBootVerified
+            ) {
+                SystemID.PS2
+            } else {
+                diskInfo?.systemID
+            }
+
+        Timber.d("Disc classification: ${baseStorageFile.name} -> $resolvedSystem; verified boot=${diskInfo?.playStationBootVerified}")
         Timber.d("Parsed standard file: $baseStorageFile")
 
         return StorageFile(
@@ -89,7 +105,7 @@ object DocumentFileParser {
             diskInfo?.serial,
             baseStorageFile.uri,
             baseStorageFile.uri.path,
-            diskInfo?.systemID,
+            resolvedSystem,
         )
     }
 

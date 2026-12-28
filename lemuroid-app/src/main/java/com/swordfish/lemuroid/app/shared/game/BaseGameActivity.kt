@@ -308,11 +308,58 @@ abstract class BaseGameActivity : ImmersiveActivity() {
             return true
         }
 
-        if (key == KeyEvent.KEYCODE_BUTTON_R2 && system.fastForwardSupport) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                performToggleFastForward()
+        if (key == KeyEvent.KEYCODE_BUTTON_R2) {
+            if (event.action == KeyEvent.ACTION_UP &&
+                consumedHotkeys.remove(key)
+            ) {
+                return true
             }
-            return true
+
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (key in consumedHotkeys) return true
+
+                val safeControllers = setOf(
+                    "GB",
+                    "NES",
+                    "SNES",
+                    "GBA",
+                    "GENESIS_3",
+                    "GENESIS_6",
+                    "ATARI2600",
+                    "ATARI7800",
+                    "SMS",
+                    "GG",
+                    "LYNX",
+                    "NGP",
+                    "PSP",
+                    "DESMUME",
+                    "MELONDS",
+                )
+
+                val controllers =
+                    systemCoreConfig.controllerConfigs.values.flatten()
+
+                val directFastForward =
+                    controllers.isNotEmpty() &&
+                        controllers.all {
+                            it.touchControllerID.name in safeControllers
+                        }
+
+                if (system.fastForwardSupport &&
+                    event.repeatCount == 0 &&
+                    (hotkeyPressed || directFastForward)
+                ) {
+                    consumedHotkeys.add(key)
+
+                    val state = baseGameScreenViewModel.state.value
+
+                    if (state.session == SessionState.Ready && !state.busy) {
+                        performToggleFastForward()
+                    }
+
+                    return true
+                }
+            }
         }
 
         if (key == KeyEvent.KEYCODE_BUTTON_R1 ||
@@ -531,3 +578,4 @@ abstract class BaseGameActivity : ImmersiveActivity() {
         }
     }
 }
+

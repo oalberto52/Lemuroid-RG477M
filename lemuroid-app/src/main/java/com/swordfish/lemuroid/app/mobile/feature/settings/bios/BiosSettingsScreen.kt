@@ -1,5 +1,8 @@
 package com.swordfish.lemuroid.app.mobile.feature.settings.bios
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -44,7 +47,33 @@ private fun BiosScreenContent(
             .collectAsState()
             .value
 
+    val context = LocalContext.current
+    val importing = viewModel.importing.collectAsState().value
+    val importResult = viewModel.importResult.collectAsState().value
+
+    val folderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        uri?.let { viewModel.importBiosFolder(context, it) }
+    }
+
     LemuroidSettingsPage(modifier = modifier.fillMaxSize()) {
+        LemuroidSettingsGroup(
+            title = { Text(stringResource(R.string.settings_bios_import_category)) },
+        ) {
+            LemuroidSettingsMenuLink(
+                title = { Text(stringResource(R.string.settings_bios_import_folder)) },
+                subtitle = {
+                    Text(
+                        if (importing) stringResource(R.string.settings_bios_importing)
+                        else importResult ?: stringResource(R.string.settings_bios_select_folder)
+                    )
+                },
+                enabled = !importing,
+                onClick = { folderPicker.launch(null) },
+            )
+        }
+
         if (uiState.detected.isNotEmpty()) {
             DetectedEntries(uiState.detected)
         }
@@ -88,3 +117,4 @@ fun BiosEntry(
         onClick = { },
     )
 }
+

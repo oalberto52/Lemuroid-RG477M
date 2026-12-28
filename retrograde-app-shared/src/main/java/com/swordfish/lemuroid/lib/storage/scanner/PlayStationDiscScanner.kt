@@ -14,7 +14,11 @@ internal object PlayStationDiscScanner {
     private val bootEntry = Regex("(?im)^\\s*(BOOT2?)\\s*=\\s*cdrom\\d*:\\\\\\s*([^;\\r\\n\\s]+)")
     private val serial = Regex("([A-Z]{4})[_-]?(\\d{3})\\.?(\\d{2})", RegexOption.IGNORE_CASE)
 
-    fun extractInfo(header: ByteArray, stream: InputStream): SerialScanner.DiskInfo? {
+    fun extractInfo(
+        header: ByteArray,
+        stream: InputStream,
+        readAt: ((Long, Int) -> ByteArray?)? = null,
+    ): SerialScanner.DiskInfo? {
         val layout = when {
             header.matchesAt(0x8001, "CD001") -> Layout(SECTOR_SIZE, 0)
             header.matchesAt(0x9319, "CD001") -> Layout(RAW_SECTOR_SIZE, 24)
@@ -25,7 +29,7 @@ internal object PlayStationDiscScanner {
         val rootSize = header.uint32(pvd + 166)
         if (rootOffset < 0 || rootSize !in 1..MAX_DIRECTORY_SIZE.toLong()) return null
 
-        val reader = SectorReader(stream, layout)
+        val reader = SectorReader(stream, layout, readAt)
         val directory = reader.read(rootOffset, rootSize.toInt()) ?: return null
         var offset = 0
         while (offset < directory.size) {
@@ -51,29 +55,44 @@ internal object PlayStationDiscScanner {
     }
 
     private fun parseConfig(config: String): SerialScanner.DiskInfo? {
-        val match = bootEntry.find(config) ?: return null
+        val entries = bootEntry.findAll(config).toList()
+        val match = entries.firstOrNull { it.groupValues[1].equals("BOOT2", ignoreCase = true) }
+            ?: entries.firstOrNull()
+            ?: return null
         val system = if (match.groupValues[1].equals("BOOT2", ignoreCase = true)) SystemID.PS2 else SystemID.PSX
         val executable = match.groupValues[2].uppercase(Locale.US)
         val serialMatch = serial.find(executable)
         val gameSerial = serialMatch?.let { "${it.groupValues[1]}-${it.groupValues[2]}${it.groupValues[3]}" }
-        return SerialScanner.DiskInfo(gameSerial, system)
+        return SerialScanner.DiskInfo(gameSerial, system, playStationBootVerified = true)
     }
 
     private data class Layout(val sectorSize: Int, val dataOffset: Int)
 
-    private class SectorReader(private val stream: InputStream, private val layout: Layout) {
+    private class SectorReader(
+        private val stream: InputStream,
+        private val layout: Layout,
+        private val readAt: ((Long, Int) -> ByteArray?)?,
+    ) {
         private var position = 0L
 
         fun read(logicalOffset: Long, size: Int): ByteArray? {
-            if (logicalOffset < 0 || size < 0 || logicalOffset + size > MAX_OFFSET) return null
+            if (logicalOffset < 0 || size < 0) return null
+            if (readAt == null && logicalOffset + size > MAX_OFFSET) return null
             val result = ByteArray(size)
             var copied = 0
             while (copied < size) {
                 val offset = logicalOffset + copied
                 val sectorOffset = (offset % SECTOR_SIZE).toInt()
                 val physical = (offset / SECTOR_SIZE) * layout.sectorSize + layout.dataOffset + sectorOffset
-                if (physical < position || !skipTo(physical)) return null
                 val count = minOf(size - copied, SECTOR_SIZE - sectorOffset)
+                val direct = readAt?.invoke(physical, count)
+                if (direct != null && direct.size == count) {
+                    direct.copyInto(result, copied)
+                    copied += count
+                    continue
+                }
+                // A pipe or compressed stream must retain the bounded sequential fallback.
+                if (logicalOffset + size > MAX_OFFSET || physical < position || !skipTo(physical)) return null
                 var read = 0
                 while (read < count) {
                     val n = stream.read(result, copied + read, count - read)

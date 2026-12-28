@@ -100,7 +100,30 @@ class LemuroidLibrary(
     ): Flow<IndexProgress> =
         provider
             .listBaseStorageFiles()
-            .flatMapConcat { StorageFilesMerger.mergeDataFiles(provider, it).asFlow() }
+            .flatMapConcat { files ->
+                val (biosFiles, gameFiles) = files.partition { file ->
+                    file.path
+                        ?.substringBeforeLast('/')
+                        ?.split('/', ':')
+                        ?.any { it.equals("bios", ignoreCase = true) } == true
+                }
+
+                biosFiles.forEach { file ->
+                    runCatching {
+                        provider.getInputStream(file.uri)?.let { stream ->
+                            biosManager.importDedicatedBios(
+                                file.name,
+                                stream,
+                                startedAtMs,
+                            )
+                        }
+                    }.onFailure {
+                        Timber.e(it, "Failed to import BIOS: ${file.name}")
+                    }
+                }
+
+                StorageFilesMerger.mergeDataFiles(provider, gameFiles).asFlow()
+            }
             .batchWithSizeAndTime(MAX_BUFFER_SIZE, MAX_TIME)
             .flatMapMerge { processBatch(it, provider, startedAtMs, gameMetadata) }
 
@@ -111,7 +134,32 @@ class LemuroidLibrary(
         gameMetadata: GameMetadataProvider,
     ) = flow {
         val entries = batch.map { fetchEntriesFromDatabase(it) }
-        val existingEntries = entries.filterIsInstance<ScanEntry.GameFile>()
+        val existingEntries =
+            entries.filterIsInstance<ScanEntry.GameFile>().map { entry ->
+                // Recheck PS1 ISO entries without deleting their existing database row.
+                if (entry.game.systemId == SystemID.PSX.dbname &&
+                    entry.file.primaryFile.extension.equals("iso", ignoreCase = true)
+                ) {
+                    val refreshed = try {
+                        buildEntryFromMetadata(
+                            entry.file, provider, gameMetadata, startedAtMs,
+                        ) as? ScanEntry.GameFile
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.w(e, "Could not recheck ISO: ${entry.game.fileName}")
+                        null
+                    }
+                    if (refreshed?.game?.systemId == SystemID.PS2.dbname) {
+                        Timber.i("Reclassified PS1 to PS2: ${entry.game.fileName}")
+                        entry.copy(game = entry.game.copy(systemId = SystemID.PS2.dbname))
+                    } else {
+                        entry
+                    }
+                } else {
+                    entry
+                }
+            }
         handleExistingEntries(existingEntries, startedAtMs)
 
         val newEntries =
