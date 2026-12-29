@@ -1,6 +1,8 @@
 package com.swordfish.lemuroid.app.mobile.feature.settings.general
 
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -76,10 +78,121 @@ private fun SettingsScreenContent(
         )
         GeneralSettings()
         InputSettings(navController = navController)
+        SaveBackupSettings(viewModel, indexingInProgress || scanInProgress)
+        AutomaticBackupSettings(viewModel, indexingInProgress || scanInProgress)
         MiscSettings(
             indexingInProgress = indexingInProgress,
             isSaveSyncSupported = state.isSaveSyncSupported,
             navController = navController,
+        )
+    }
+}
+
+@Composable
+private fun SaveBackupSettings(
+    viewModel: SettingsViewModel,
+    libraryBusy: Boolean,
+) {
+    val busy = viewModel.backupOperationBusy.collectAsState().value
+    val result = viewModel.backupResult.collectAsState().value
+    val exportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        uri?.let { viewModel.exportBackup(it) }
+    }
+    val importPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        uri?.let { viewModel.restoreBackup(it) }
+    }
+    LemuroidSettingsGroup(
+        title = { Text(stringResource(R.string.settings_backup_title)) },
+    ) {
+        LemuroidSettingsMenuLink(
+            title = { Text(stringResource(R.string.settings_backup_export)) },
+            subtitle = { Text(stringResource(R.string.settings_backup_export_desc)) },
+            enabled = !busy && !libraryBusy,
+            onClick = {
+                val stamp = java.text.SimpleDateFormat(
+                    "yyyyMMdd-HHmmss", java.util.Locale.ROOT,
+                ).format(java.util.Date())
+                exportPicker.launch("Lemuroid-backup-$stamp.zip")
+            },
+        )
+        LemuroidSettingsMenuLink(
+            title = { Text(stringResource(R.string.settings_backup_restore)) },
+            subtitle = { Text(stringResource(R.string.settings_backup_restore_desc)) },
+            enabled = !busy && !libraryBusy,
+            onClick = { importPicker.launch(arrayOf("*/*")) },
+        )
+        if (busy || result != null) {
+            LemuroidSettingsMenuLink(
+                title = {
+                    Text(if (busy) stringResource(R.string.settings_backup_busy) else result.orEmpty())
+                },
+                enabled = false,
+                onClick = {},
+            )
+        }
+    }
+}
+
+@Composable
+private fun AutomaticBackupSettings(viewModel: SettingsViewModel, libraryBusy: Boolean) {
+    val state = viewModel.autoBackupState.collectAsState().value
+    val busy = viewModel.backupOperationBusy.collectAsState().value
+    val available = !busy && !libraryBusy
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri -> uri?.let { viewModel.chooseAutoBackupFolder(it) } }
+
+    LemuroidSettingsGroup(
+        title = { Text(stringResource(R.string.settings_auto_backup_title)) },
+    ) {
+        LemuroidSettingsMenuLink(
+            title = { Text(stringResource(R.string.settings_auto_backup_folder)) },
+            subtitle = {
+                Text(state.folderName.ifBlank { stringResource(R.string.settings_auto_backup_choose) })
+            },
+            enabled = available,
+            onClick = { picker.launch(null) },
+        )
+        LemuroidSettingsMenuLink(
+            title = { Text(stringResource(R.string.settings_auto_backup_toggle)) },
+            subtitle = {
+                Text(stringResource(
+                    if (state.enabled) R.string.settings_auto_backup_on else R.string.settings_auto_backup_off,
+                ))
+            },
+            enabled = available && state.folder != null,
+            onClick = { viewModel.toggleAutoBackup() },
+        )
+        LemuroidSettingsMenuLink(
+            title = { Text(stringResource(R.string.settings_auto_backup_interval)) },
+            subtitle = { Text(stringResource(R.string.settings_auto_backup_hours, state.intervalHours)) },
+            enabled = available,
+            onClick = { viewModel.nextAutoBackupInterval() },
+        )
+        LemuroidSettingsMenuLink(
+            title = { Text(stringResource(R.string.settings_auto_backup_retention)) },
+            subtitle = { Text(stringResource(R.string.settings_auto_backup_keep, state.keep)) },
+            enabled = available,
+            onClick = { viewModel.nextAutoBackupRetention() },
+        )
+        LemuroidSettingsMenuLink(
+            title = { Text(stringResource(R.string.settings_auto_backup_now)) },
+            subtitle = { Text(stringResource(R.string.settings_auto_backup_now_desc)) },
+            enabled = available && state.folder != null,
+            onClick = { viewModel.runAutoBackupNow() },
+        )
+        val last = if (state.lastSuccess > 0)
+            java.text.DateFormat.getDateTimeInstance().format(java.util.Date(state.lastSuccess))
+        else stringResource(R.string.none)
+        LemuroidSettingsMenuLink(
+            title = { Text(stringResource(R.string.settings_auto_backup_last, last)) },
+            subtitle = { Text(state.message ?: stringResource(R.string.settings_auto_backup_explain)) },
+            enabled = false,
+            onClick = {},
         )
     }
 }

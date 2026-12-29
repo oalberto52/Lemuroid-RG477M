@@ -59,6 +59,7 @@ import com.swordfish.lemuroid.app.mobile.feature.settings.bios.BiosScreen
 import com.swordfish.lemuroid.app.mobile.feature.settings.bios.BiosSettingsViewModel
 import com.swordfish.lemuroid.app.mobile.feature.settings.coreselection.CoresSelectionScreen
 import com.swordfish.lemuroid.app.mobile.feature.settings.coreselection.CoresSelectionViewModel
+import com.swordfish.lemuroid.app.mobile.feature.settings.general.AutomaticBackupManager
 import com.swordfish.lemuroid.app.mobile.feature.settings.general.SettingsScreen
 import com.swordfish.lemuroid.app.mobile.feature.settings.general.SettingsViewModel
 import com.swordfish.lemuroid.app.mobile.feature.settings.inputdevices.InputDevicesSettingsScreen
@@ -521,7 +522,8 @@ class MainActivity :
 
     override fun activity(): Activity = this
 
-    override fun isBusy(): Boolean = mainViewModel.state.value.operationInProgress
+    override fun isBusy(): Boolean =
+        mainViewModel.state.value.operationInProgress || AutomaticBackupManager.busy.value
 
     override fun onActivityResult(
         requestCode: Int,
@@ -532,6 +534,9 @@ class MainActivity :
 
         when (requestCode) {
             BaseGameActivity.REQUEST_PLAY_GAME -> {
+                if (resultCode == Activity.RESULT_OK) {
+                    AutomaticBackupManager.afterGame(applicationContext)
+                }
                 GlobalScope.safeLaunch {
                     gameLaunchTaskHandler.handleGameFinish(
                         true,
