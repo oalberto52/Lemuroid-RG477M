@@ -114,18 +114,26 @@ internal object AutomaticBackupManager {
         _state.value = state.value.copy(keep = next)
     }
 
-    fun afterGame(context: Context) = start(context, force = false)
+    fun afterGame(context: Context) = start(context, force = false) {
+        DriveAutomaticBackupManager.afterGame(context.applicationContext)
+    }
     fun runNow(context: Context) = start(context, force = true)
 
-    private fun start(context: Context, force: Boolean) {
+    private fun start(context: Context, force: Boolean, after: (() -> Unit)? = null) {
         val app = context.applicationContext
         initialize(app)
         val config = state.value
-        if (config.folder == null) return
+        if (config.folder == null) {
+            after?.invoke()
+            return
+        }
         val now = System.currentTimeMillis()
         val due = config.lastSuccess <= 0 || now < config.lastSuccess ||
             now - config.lastSuccess >= config.intervalHours * 60L * 60L * 1000L
-        if (!force && (!config.enabled || !due)) return
+        if (!force && (!config.enabled || !due)) {
+            after?.invoke()
+            return
+        }
         if (!tryBegin()) return
         _state.value = config.copy(message = null)
         scope.launch {
@@ -144,6 +152,7 @@ internal object AutomaticBackupManager {
                 fail(app, e)
             } finally {
                 end()
+                after?.invoke()
             }
         }
     }

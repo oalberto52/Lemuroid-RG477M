@@ -15,7 +15,7 @@ android {
     defaultConfig {
         versionCode = 257
         versionName = "1.18.0" // Always remember to update Cores Tag!
-        applicationId = "com.swordfish.lemuroid"
+        applicationId = "com.oalberto52.lemuroid.rg477m"
     }
     flavorDimensions += listOf("opensource", "cores")
 
@@ -104,14 +104,14 @@ android {
     buildTypes {
         getByName("release") {
             isMinifyEnabled = true
-            signingConfig = signingConfigs["release"]
+            signingConfig = null
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            resValue("string", "lemuroid_name", "Lemuroid")
+            resValue("string", "lemuroid_name", "Lemuroid RG477M")
         }
         getByName("debug") {
-            applicationIdSuffix = ".debug"
+            signingConfig = null
             versionNameSuffix = "-DEBUG"
-            resValue("string", "lemuroid_name", "LemuroiDebug")
+            resValue("string", "lemuroid_name", "Lemuroid RG477M")
         }
     }
 
@@ -179,6 +179,7 @@ dependencies {
     implementation(deps.libs.dagger.core)
     implementation(deps.libs.kotlinxCoroutinesAndroid)
     implementation(deps.libs.okHttp3)
+    implementation("com.google.android.gms:play-services-auth:21.5.1")
     implementation(deps.libs.okio)
     implementation(deps.libs.retrofit)
     implementation(deps.libs.flowPreferences)

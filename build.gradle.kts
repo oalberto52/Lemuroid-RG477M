@@ -37,7 +37,7 @@ allprojects {
     configurations.all {
         resolutionStrategy.eachDependency {
             when (requested.group) {
-                "com.google.android.gms" -> useVersion(deps.versions.gms)
+                // Google Play Services uses independent module versions.
                 "org.jetbrains.kotlin" -> {
                     if (!name.startsWith("ktlint")) {
                         if (requested.name.startsWith("kotlin-stdlib-jre")) {

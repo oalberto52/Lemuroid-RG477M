@@ -80,6 +80,8 @@ private fun SettingsScreenContent(
         InputSettings(navController = navController)
         SaveBackupSettings(viewModel, indexingInProgress || scanInProgress)
         AutomaticBackupSettings(viewModel, indexingInProgress || scanInProgress)
+        DriveBackupSettings(viewModel, indexingInProgress || scanInProgress)
+        DriveAutomaticBackupSettings(viewModel, indexingInProgress || scanInProgress)
         MiscSettings(
             indexingInProgress = indexingInProgress,
             isSaveSyncSupported = state.isSaveSyncSupported,
