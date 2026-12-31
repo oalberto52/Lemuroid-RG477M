@@ -78,6 +78,7 @@ private fun SettingsScreenContent(
         )
         GeneralSettings()
         InputSettings(navController = navController)
+        SaveInventorySettings(viewModel, indexingInProgress || scanInProgress)
         SaveBackupSettings(viewModel, indexingInProgress || scanInProgress)
         AutomaticBackupSettings(viewModel, indexingInProgress || scanInProgress)
         DriveBackupSettings(viewModel, indexingInProgress || scanInProgress)

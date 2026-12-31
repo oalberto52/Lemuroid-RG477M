@@ -1,8 +1,10 @@
 package com.swordfish.lemuroid.app.mobile.shared.compose.ui
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +34,7 @@ fun LemuroidGameImage(
         modifier
             .fillMaxWidth()
             .aspectRatio(CoverArtPolicy.aspectRatio(game))
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
 
     if (failed) {
         val fallback =
@@ -50,7 +53,7 @@ fun LemuroidGameImage(
             contentDescription = game.title,
             modifier = imageModifier,
             onError = { failed = true },
-            contentScale = ContentScale.Crop,
+            contentScale = ContentScale.Fit,
         )
     }
 }

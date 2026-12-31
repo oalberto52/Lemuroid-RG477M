@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -83,7 +84,7 @@ fun HomeScreen(
     LemuroidScaffold(
         modifier = modifier,
         navController = navController,
-        title = { Text(stringResource(R.string.title_home)) },
+        title = { Text(stringResource(R.string.title_home), fontWeight = FontWeight.SemiBold) },
         actions = commonActions,
         content = { paddingValues ->
             HomeScreenContent(
@@ -128,8 +129,9 @@ private fun HomeScreenContent(
     LazyWeightedVerticalGrid(
         modifier = modifier,
         state = gridState,
-        contentPadding = PaddingValues(16.dp),
-        spacing = 16.dp,
+        targetItemWidth = 168.dp,
+        contentPadding = PaddingValues(14.dp),
+        spacing = 14.dp,
     ) {
         if (state.showNoMicrophonePermissionCard) {
             item(

@@ -154,21 +154,15 @@ internal class DriveBackupManager(context: Context) {
         val limitReached: Boolean = false,
     )
 
-    fun uploadAutomatic(token: String, previousFingerprint: String?, limit: Int): AutomaticResult {
-        val archive = File.createTempFile("lemuroid-drive-auto-", ".zip", app.cacheDir)
-        try {
-            backup.export(Uri.fromFile(archive), verify = true)
-            val fingerprint = contentFingerprint(archive)
-            if (fingerprint == previousFingerprint) return AutomaticResult(fingerprint)
-            val query = "trashed=false and mimeType='application/zip' and " + tag("backup-v1") +
-                " and appProperties has { key='lemuroidRg477mAuto' and value='1' }"
-            if (findFiles(token, query, "id").size >= limit) {
-                return AutomaticResult(fingerprint, limitReached = true)
-            }
-            return AutomaticResult(fingerprint, uploaded = uploadArchive(token, archive, true))
-        } finally {
-            archive.delete()
+    fun uploadAutomatic(token: String, archive: File, previousFingerprint: String?, limit: Int): AutomaticResult {
+        val fingerprint = contentFingerprint(archive)
+        if (fingerprint == previousFingerprint) return AutomaticResult(fingerprint)
+        val query = "trashed=false and mimeType='application/zip' and " + tag("backup-v1") +
+            " and appProperties has { key='lemuroidRg477mAuto' and value='1' }"
+        if (findFiles(token, query, "id").size >= limit) {
+            return AutomaticResult(fingerprint, limitReached = true)
         }
+        return AutomaticResult(fingerprint, uploaded = uploadArchive(token, archive, true))
     }
 
     // Hash names, sizes and uncompressed contents, never ZIP timestamps or ordering.

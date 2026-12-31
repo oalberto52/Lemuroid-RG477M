@@ -23,7 +23,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.LemuroidAlertDialog
-import androidx.compose.material3.BottomAppBarDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
@@ -241,8 +241,8 @@ class MainActivity :
             navigationSuiteType = navigationSuiteType,
             navigationItemVerticalArrangement = Arrangement.Center,
             navigationSuiteColors = NavigationSuiteDefaults.colors(
-                navigationBarContainerColor = BottomAppBarDefaults.containerColor,
-                navigationRailContainerColor = BottomAppBarDefaults.containerColor,
+                navigationBarContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                navigationRailContainerColor = MaterialTheme.colorScheme.surfaceContainer,
             ),
             navigationItems = {
                 FocusRestore(selectFocusKey = { currentRoute.root.route }) {
@@ -367,6 +367,7 @@ class MainActivity :
                                                     applicationContext,
                                                 ),
                                             ),
+                                            retrogradeDb = retrogradeDb,
                                         ),
                                 ),
                             navController = navController,
@@ -523,7 +524,7 @@ class MainActivity :
     override fun activity(): Activity = this
 
     override fun isBusy(): Boolean =
-        mainViewModel.state.value.operationInProgress || AutomaticBackupManager.busy.value
+        mainViewModel.state.value.operationInProgress || AutomaticBackupManager.gameLaunchBlocked.value
 
     override fun onActivityResult(
         requestCode: Int,

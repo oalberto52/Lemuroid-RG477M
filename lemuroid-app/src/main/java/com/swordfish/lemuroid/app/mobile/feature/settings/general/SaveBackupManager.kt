@@ -80,13 +80,18 @@ internal class SaveBackupManager(context: Context) {
                 }.toList()
         }.toMap()
 
-    fun export(uri: Uri, verify: Boolean = false): Int {
+    data class Snapshot(val archive: File, val files: Int)
+
+    // Capture only while live save access is exclusively blocked.
+    fun captureSnapshot(selectedPaths: Set<String>? = null, fast: Boolean = false): Snapshot {
         val archive = scratch()
         try {
-            val before = inventory()
+            val before = inventory().filterKeys { selectedPaths == null || it in selectedPaths }
+            check(selectedPaths == null || before.keys == selectedPaths) { "Selected save changed" }
             var count = 0
             var total = 0L
             ZipOutputStream(archive.outputStream().buffered()).use { zip ->
+                if (fast) zip.setLevel(java.util.zip.Deflater.BEST_SPEED)
                 zip.putNextEntry(ZipEntry(MARKER))
                 zip.write(VERSION.toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
@@ -98,6 +103,7 @@ internal class SaveBackupManager(context: Context) {
                                 it.relativeTo(directory).invariantSeparatorsPath).absolutePath
                     }.onFail { _, error -> throw error }.filter { it.isFile }) {
                         val relative = file.relativeTo(directory).invariantSeparatorsPath
+                        if (selectedPaths != null && "$name/$relative" !in selectedPaths) continue
                         val checked = checkedPath(directory, relative)
                         check(checked.canonicalFile == file.canonicalFile)
                         val size = file.length()
@@ -119,38 +125,56 @@ internal class SaveBackupManager(context: Context) {
                 }
             }
             check(count > 0) { "No saves or states found" }
-            check(before == inventory() && count == before.size) {
+            check(before == inventory().filterKeys { selectedPaths == null || it in selectedPaths } &&
+                count == before.size) {
                 "Saves changed during backup. Close the game and retry."
             }
-            val stream = app.contentResolver.openOutputStream(uri, "wt")
-                ?: error("Cannot open backup destination")
-            stream.use { out ->
-                archive.inputStream().buffered().use { input ->
-                    copyLimited(input, out, MAX_ARCHIVE)
-                }
-            }
-            if (verify) {
-                val stream = app.contentResolver.openInputStream(uri)
-                    ?: error("Cannot read back backup")
-                val md = MessageDigest.getInstance("SHA-256")
-                var copied = 0L
-                stream.buffered().use { input ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        copied += n
-                        check(copied <= archive.length()) { "Backup size mismatch" }
-                        md.update(buffer, 0, n)
-                    }
-                }
-                check(copied == archive.length() && md.digest().contentEquals(digest(archive))) {
-                    "Backup verification failed"
-                }
-            }
-            return count
-        } finally {
+            check(archive.length() in 1..MAX_ARCHIVE) { "Backup size limit exceeded" }
+            return Snapshot(archive, count)
+        } catch (e: Throwable) {
             archive.delete()
+            throw e
+        }
+    }
+
+    // The archive is immutable. Never read the live saves here.
+    fun writeSnapshot(snapshot: Snapshot, uri: Uri, verify: Boolean = false) {
+        val archive = snapshot.archive
+        val stream = app.contentResolver.openOutputStream(uri, "wt")
+            ?: error("Cannot open backup destination")
+        stream.use { out ->
+            archive.inputStream().buffered().use { input ->
+                copyLimited(input, out, MAX_ARCHIVE)
+            }
+        }
+        if (verify) {
+            val stream = app.contentResolver.openInputStream(uri)
+                ?: error("Cannot read back backup")
+            val md = MessageDigest.getInstance("SHA-256")
+            var copied = 0L
+            stream.buffered().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    copied += n
+                    check(copied <= archive.length()) { "Backup size mismatch" }
+                    md.update(buffer, 0, n)
+                }
+            }
+            check(copied == archive.length() && md.digest().contentEquals(digest(archive))) {
+                "Backup verification failed"
+            }
+        }
+    }
+
+    fun export(uri: Uri, verify: Boolean = false, selectedPaths: Set<String>? = null): Int {
+        val snapshot = captureSnapshot(selectedPaths)
+        try {
+            writeSnapshot(snapshot, uri, verify)
+            return snapshot.files
+        } finally {
+            snapshot.archive.delete()
         }
     }
 
@@ -169,7 +193,7 @@ internal class SaveBackupManager(context: Context) {
 
     private data class Pending(val source: File, val target: File, val modified: Long)
 
-    fun restore(uri: Uri): RestoreResult {
+    fun restore(uri: Uri, individual: Boolean = false): RestoreResult {
         val archive = scratch()
         val stage = File(app.cacheDir, "restore-" + java.util.UUID.randomUUID())
         val created = mutableListOf<File>()
@@ -237,6 +261,9 @@ internal class SaveBackupManager(context: Context) {
                 }
             }
             check(count > 0) { "Empty backup" }
+            check(!individual || SaveInventoryManager.isIndividualBundle(names - MARKER)) {
+                "Not an individual save or state ZIP"
+            }
             // Abort the entire operation on a conflict, including associated metadata.
             if (conflicts > 0) return RestoreResult(0, identical, conflicts)
 

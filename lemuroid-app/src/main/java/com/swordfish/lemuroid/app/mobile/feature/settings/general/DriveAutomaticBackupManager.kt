@@ -9,13 +9,9 @@ import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.common.api.Scope
 import com.swordfish.lemuroid.R
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 
@@ -34,7 +30,6 @@ internal object DriveAutomaticBackupManager {
 
     private val _state = MutableStateFlow(State())
     val state = _state.asStateFlow()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var initialized = false
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences("lemuroid_drive_auto_v1", Context.MODE_PRIVATE)
@@ -107,70 +102,84 @@ internal object DriveAutomaticBackupManager {
         _state.value = state.value.copy(limit = next)
     }
 
-    fun afterGame(context: Context) = start(context, false)
-    fun runNow(context: Context) = start(context, true)
+    fun afterGame(context: Context) = AutomaticBackupManager.enqueueDrive(context, force = false)
+    fun runNow(context: Context) = AutomaticBackupManager.enqueueDrive(context, force = true)
 
     private fun report(context: Context, message: String, toast: Boolean = true) {
         _state.value = state.value.copy(message = message)
         if (toast) Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
     }
 
-    private fun start(context: Context, force: Boolean) {
+    data class Plan(val account: Account, val bound: String, val force: Boolean)
+
+    // Called only on the main thread; account identity is pinned to the captured snapshot.
+    fun prepare(context: Context, force: Boolean): Plan? {
         val app = context.applicationContext
         initialize(app)
         val config = state.value
-        if (!config.enabled || AutomaticBackupManager.busy.value) return
+        if (!config.enabled) return null
         val p = prefs(app)
         val current = account(app)
         val bound = current?.let(::key)
         if (current == null || bound == null || bound != p.getString("account", null)) {
             disconnect(app)
             report(app, app.getString(R.string.settings_drive_auto_connect))
-            return
+            return null
         }
         val lastCheck = p.getLong("check_$bound", 0L)
         val now = System.currentTimeMillis()
         if (!force && config.intervalHours > 0 && lastCheck > 0 && now >= lastCheck &&
-            now - lastCheck < config.intervalHours * 3600000L) return
-        if (!AutomaticBackupManager.tryBegin()) return
+            now - lastCheck < config.intervalHours * 3600000L) return null
+        return Plan(current, bound, force)
+    }
+
+    fun captureFailed(context: Context, e: Exception) {
+        report(context, context.getString(R.string.settings_backup_error, e.javaClass.simpleName))
+    }
+
+    suspend fun process(context: Context, snapshot: SaveBackupManager.Snapshot, captured: Plan) {
+        val app = context.applicationContext
+        val plan = prepare(app, captured.force) ?: return
+        // A delayed archive must never be uploaded into a different Google account.
+        if (plan.bound != captured.bound || plan.account != captured.account) return
+        val config = state.value
+        val p = prefs(app)
+        val bound = plan.bound
         _state.value = config.copy(message = app.getString(R.string.settings_drive_auto_checking))
-        scope.launch {
-            try {
-                if (!force) delay(1000)
-                val result = withContext(Dispatchers.IO) {
-                    val token = GoogleAuthUtil.getToken(app, current, "oauth2:$DRIVE_SCOPE")
-                    check(token.isNotBlank()) { "No Drive access token" }
-                    DriveBackupManager(app).uploadAutomatic(token, p.getString("fingerprint_$bound", null), config.limit)
-                }
-                when {
-                    result.limitReached -> {
-                        p.edit().putLong("check_$bound", System.currentTimeMillis()).apply()
-                        report(app, app.getString(R.string.settings_drive_auto_full, config.limit))
-                    }
-                    result.uploaded != null -> {
-                        val time = System.currentTimeMillis()
-                        p.edit().putString("fingerprint_$bound", result.fingerprint)
-                            .putLong("success_$bound", time).putLong("check_$bound", time).apply()
-                        _state.value = state.value.copy(lastSuccess = time)
-                        report(app, app.getString(R.string.settings_drive_auto_done))
-                    }
-                    else -> {
-                        p.edit().putLong("check_$bound", System.currentTimeMillis()).apply()
-                        report(app, app.getString(R.string.settings_drive_auto_unchanged), force)
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: UserRecoverableAuthException) {
-                disconnect(app)
-                report(app, app.getString(R.string.settings_drive_auto_connect))
-            } catch (e: Exception) {
-                val detail = e.message?.takeIf { it.matches(Regex("Google Drive HTTP [0-9]{3}")) }
-                    ?: e.javaClass.simpleName
-                report(app, app.getString(R.string.settings_backup_error, detail))
-            } finally {
-                AutomaticBackupManager.end()
+        try {
+            val result = withContext(Dispatchers.IO) {
+                val token = GoogleAuthUtil.getToken(app, plan.account, "oauth2:$DRIVE_SCOPE")
+                check(token.isNotBlank()) { "No Drive access token" }
+                DriveBackupManager(app).uploadAutomatic(
+                    token, snapshot.archive, p.getString("fingerprint_$bound", null), config.limit,
+                )
             }
+            when {
+                result.limitReached -> {
+                    p.edit().putLong("check_$bound", System.currentTimeMillis()).apply()
+                    report(app, app.getString(R.string.settings_drive_auto_full, config.limit))
+                }
+                result.uploaded != null -> {
+                    val time = System.currentTimeMillis()
+                    p.edit().putString("fingerprint_$bound", result.fingerprint)
+                        .putLong("success_$bound", time).putLong("check_$bound", time).apply()
+                    _state.value = state.value.copy(lastSuccess = time)
+                    report(app, app.getString(R.string.settings_drive_auto_done))
+                }
+                else -> {
+                    p.edit().putLong("check_$bound", System.currentTimeMillis()).apply()
+                    report(app, app.getString(R.string.settings_drive_auto_unchanged), captured.force)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: UserRecoverableAuthException) {
+            disconnect(app)
+            report(app, app.getString(R.string.settings_drive_auto_connect))
+        } catch (e: Exception) {
+            val detail = e.message?.takeIf { it.matches(Regex("Google Drive HTTP [0-9]{3}")) }
+                ?: e.javaClass.simpleName
+            report(app, app.getString(R.string.settings_backup_error, detail))
         }
     }
 }

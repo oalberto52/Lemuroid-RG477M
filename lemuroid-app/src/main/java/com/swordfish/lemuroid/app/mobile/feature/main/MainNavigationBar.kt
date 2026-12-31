@@ -1,6 +1,7 @@
 package com.swordfish.lemuroid.app.mobile.feature.main
 
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
@@ -16,27 +17,35 @@ fun MainNavigationBar(
     navController: NavHostController,
     navigationSuiteType: NavigationSuiteType,
 ) {
-    MainNavigationRoutes.entries.forEach { destination ->
-        val isSelected = currentRoute.root == destination.route
-        val iconDrawable = if (isSelected) destination.selectedIcon else destination.unselectedIcon
+    val scheme = MaterialTheme.colorScheme
+    MaterialTheme(
+        colorScheme = scheme.copy(
+            secondaryContainer = scheme.primary,
+            onSecondaryContainer = scheme.onPrimary,
+        ),
+    ) {
+        MainNavigationRoutes.entries.forEach { destination ->
+            val isSelected = currentRoute.root == destination.route
+            val iconDrawable = if (isSelected) destination.selectedIcon else destination.unselectedIcon
 
-        NavigationSuiteItem(
-            modifier = Modifier.saveFocus(destination.route.route),
-            navigationSuiteType = navigationSuiteType,
-            label = null,
-            icon = {
-                Icon(
-                    imageVector = iconDrawable,
-                    contentDescription = stringResource(destination.titleId),
-                )
-            },
-            selected = isSelected,
-            onClick = {
-                if (currentRoute != MainRoute.HOME || destination.route != MainRoute.HOME) {
-                    navController.navigateToTab(destination.route)
-                }
-            },
-        )
+            NavigationSuiteItem(
+                modifier = Modifier.saveFocus(destination.route.route),
+                navigationSuiteType = navigationSuiteType,
+                label = null,
+                icon = {
+                    Icon(
+                        imageVector = iconDrawable,
+                        contentDescription = stringResource(destination.titleId),
+                    )
+                },
+                selected = isSelected,
+                onClick = {
+                    if (currentRoute != MainRoute.HOME || destination.route != MainRoute.HOME) {
+                        navController.navigateToTab(destination.route)
+                    }
+                },
+            )
+        }
     }
 }
 

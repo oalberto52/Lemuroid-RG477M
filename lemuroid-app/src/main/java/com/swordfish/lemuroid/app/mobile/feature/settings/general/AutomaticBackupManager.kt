@@ -7,6 +7,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.documentfile.provider.DocumentFile
 import com.swordfish.lemuroid.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,9 +40,41 @@ internal object AutomaticBackupManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var initialized = false
 
-    // The busy flag also covers manual export/restore and is checked by MainActivity.
-    fun tryBegin(): Boolean = _busy.compareAndSet(false, true)
-    fun end() { _busy.value = false }
+    // busy reserves backup settings and manual mutations. Launching a game only needs
+    // to wait until we finish reading the live save files, not until the network finishes.
+    private val _gameLaunchBlocked = MutableStateFlow(false)
+    val gameLaunchBlocked = _gameLaunchBlocked.asStateFlow()
+
+    private var automaticActive = false
+    private var capturing = false
+    private var workerActive = false
+    private var pending: Pending? = null
+
+    fun tryBegin(): Boolean {
+        if (!_busy.compareAndSet(false, true)) return false
+        _gameLaunchBlocked.value = true
+        return true
+    }
+
+    fun end() {
+        if (automaticActive) return
+        _gameLaunchBlocked.value = false
+        _busy.value = false
+    }
+
+    private data class LocalPlan(val folder: String, val force: Boolean)
+    private data class Pending(
+        val snapshot: SaveBackupManager.Snapshot,
+        val local: LocalPlan?,
+        val drive: DriveAutomaticBackupManager.Plan?,
+    )
+
+    private fun finishIfIdle() {
+        if (capturing || workerActive || pending != null) return
+        automaticActive = false
+        _gameLaunchBlocked.value = false
+        _busy.value = false
+    }
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences("lemuroid_automatic_backups", Context.MODE_PRIVATE)
@@ -114,46 +147,115 @@ internal object AutomaticBackupManager {
         _state.value = state.value.copy(keep = next)
     }
 
-    fun afterGame(context: Context) = start(context, force = false) {
-        DriveAutomaticBackupManager.afterGame(context.applicationContext)
-    }
-    fun runNow(context: Context) = start(context, force = true)
+    fun afterGame(context: Context) = enqueue(context, local = true, drive = true, force = false)
+    fun runNow(context: Context) = enqueue(context, local = true, drive = false, force = true)
+    fun enqueueDrive(context: Context, force: Boolean) =
+        enqueue(context, local = false, drive = true, force = force)
 
-    private fun start(context: Context, force: Boolean, after: (() -> Unit)? = null) {
-        val app = context.applicationContext
-        initialize(app)
+    private fun localPlan(context: Context, force: Boolean): LocalPlan? {
+        initialize(context)
         val config = state.value
-        if (config.folder == null) {
-            after?.invoke()
-            return
-        }
+        val folder = config.folder ?: return null
         val now = System.currentTimeMillis()
         val due = config.lastSuccess <= 0 || now < config.lastSuccess ||
             now - config.lastSuccess >= config.intervalHours * 60L * 60L * 1000L
-        if (!force && (!config.enabled || !due)) {
-            after?.invoke()
-            return
-        }
-        if (!tryBegin()) return
-        _state.value = config.copy(message = null)
+        if (!force && (!config.enabled || !due)) return null
+        return LocalPlan(folder, force)
+    }
+
+    private fun enqueue(context: Context, local: Boolean, drive: Boolean, force: Boolean) {
+        val app = context.applicationContext
+        // Manual restoration or another active capture must never overlap a live snapshot.
+        // A game that closes during a background upload may create a new snapshot.
+        if (capturing || (busy.value && (!automaticActive || force))) return
+        val localRequest = if (local) localPlan(app, force) else null
+        val driveRequest = if (drive) DriveAutomaticBackupManager.prepare(app, force) else null
+        if (localRequest == null && driveRequest == null) return
+
+        automaticActive = true
+        capturing = true
+        _busy.value = true
+        _gameLaunchBlocked.value = true
         scope.launch {
             try {
-                // The game activity has returned RESULT_OK; leave time for its teardown.
+                // Match the old teardown allowance before reading save data.
                 if (!force) delay(1000)
-                val result = withContext(Dispatchers.IO) { create(app, config) }
-                val message = app.getString(
-                    if (result.cleanupWarning) R.string.settings_auto_backup_cleanup_warning
-                    else R.string.settings_auto_backup_done,
-                    result.files,
-                )
-                _state.value = state.value.copy(lastSuccess = result.time, message = message)
-                Toast.makeText(app, message, Toast.LENGTH_LONG).show()
+                val snapshot = withContext(Dispatchers.IO) {
+                    SaveBackupManager(app).captureSnapshot(fast = true)
+                }
+                val previous = pending
+                // At most one pending snapshot. The newest includes all current save files.
+                // Merge destination requests before replacing the older pending archive.
+                pending = Pending(snapshot, localRequest ?: previous?.local, driveRequest ?: previous?.drive)
+                previous?.snapshot?.archive?.delete()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                fail(app, e)
+                if (localRequest != null) fail(app, e)
+                if (driveRequest != null) DriveAutomaticBackupManager.captureFailed(app, e)
             } finally {
-                end()
-                after?.invoke()
+                capturing = false
+                // All later work reads immutable cache archives, never live save directories.
+                _gameLaunchBlocked.value = false
+                startWorker(app)
+                finishIfIdle()
             }
+        }
+    }
+
+    private fun startWorker(app: Context) {
+        if (workerActive || pending == null) return
+        workerActive = true
+        scope.launch {
+            try {
+                while (true) {
+                    val next = pending ?: break
+                    pending = null
+                    try {
+                        try {
+                            next.local?.let { processLocal(app, next.snapshot, it) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            fail(app, e)
+                        }
+                        try {
+                            next.drive?.let { DriveAutomaticBackupManager.process(app, next.snapshot, it) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            DriveAutomaticBackupManager.captureFailed(app, e)
+                        }
+                    } finally {
+                        next.snapshot.archive.delete()
+                    }
+                }
+            } finally {
+                workerActive = false
+                finishIfIdle()
+            }
+        }
+    }
+
+    private suspend fun processLocal(app: Context, snapshot: SaveBackupManager.Snapshot, captured: LocalPlan) {
+        // Re-check because a previous queued copy may already have satisfied the interval.
+        val plan = localPlan(app, captured.force) ?: return
+        if (plan.folder != captured.folder) return
+        val config = state.value
+        _state.value = config.copy(message = null)
+        try {
+            val result = withContext(Dispatchers.IO) { create(app, config, snapshot) }
+            val message = app.getString(
+                if (result.cleanupWarning) R.string.settings_auto_backup_cleanup_warning
+                else R.string.settings_auto_backup_done,
+                result.files,
+            )
+            _state.value = state.value.copy(lastSuccess = result.time, message = message)
+            Toast.makeText(app, message, Toast.LENGTH_LONG).show()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            fail(app, e)
         }
     }
 
@@ -165,7 +267,7 @@ internal object AutomaticBackupManager {
 
     private data class Result(val files: Int, val time: Long, val cleanupWarning: Boolean)
 
-    private fun create(context: Context, config: State): Result {
+    private fun create(context: Context, config: State, snapshot: SaveBackupManager.Snapshot): Result {
         val directory = DocumentFile.fromTreeUri(context, Uri.parse(checkNotNull(config.folder)))
             ?: error("Backup folder not available")
         check(directory.isDirectory && directory.canWrite()) { "Backup folder is not writable" }
@@ -175,7 +277,8 @@ internal object AutomaticBackupManager {
         val document = directory.createFile("application/zip", name)
             ?: error("Cannot create backup file")
         val files = try {
-            SaveBackupManager(context).export(document.uri, verify = true)
+            SaveBackupManager(context).writeSnapshot(snapshot, document.uri, verify = true)
+            snapshot.files
         } catch (e: Exception) {
             // Never delete a previous backup if this one failed.
             runCatching { document.delete() }
