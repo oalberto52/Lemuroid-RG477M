@@ -60,6 +60,8 @@ import com.swordfish.lemuroid.app.mobile.feature.settings.bios.BiosSettingsViewM
 import com.swordfish.lemuroid.app.mobile.feature.settings.coreselection.CoresSelectionScreen
 import com.swordfish.lemuroid.app.mobile.feature.settings.coreselection.CoresSelectionViewModel
 import com.swordfish.lemuroid.app.mobile.feature.settings.general.AutomaticBackupManager
+import com.swordfish.lemuroid.app.mobile.feature.settings.general.RomDirectoriesScreen
+import com.swordfish.lemuroid.app.mobile.feature.settings.general.SaveManagementScreen
 import com.swordfish.lemuroid.app.mobile.feature.settings.general.SettingsScreen
 import com.swordfish.lemuroid.app.mobile.feature.settings.general.SettingsViewModel
 import com.swordfish.lemuroid.app.mobile.feature.settings.inputdevices.InputDevicesSettingsScreen
@@ -357,6 +359,33 @@ class MainActivity :
                             commonActions = commonActions,
                             viewModel =
                                 viewModel(
+                                    factory =
+                                        SettingsViewModel.Factory(
+                                            applicationContext,
+                                            settingsInteractor,
+                                            saveSyncManager,
+                                            FlowSharedPreferences(
+                                                SharedPreferencesHelper.getLegacySharedPreferences(
+                                                    applicationContext,
+                                                ),
+                                            ),
+                                            retrogradeDb = retrogradeDb,
+                                        ),
+                                ),
+                            navController = navController,
+                        )
+                    }
+                    composable(MainRoute.SETTINGS_ROM_DIRECTORIES) {
+                        RomDirectoriesScreen(navController = navController)
+                    }
+                    composable(MainRoute.SETTINGS_SAVE_HUB) { entry ->
+                        val settingsEntry = remember(entry) {
+                            navController.getBackStackEntry(MainRoute.SETTINGS.route)
+                        }
+                        SaveManagementScreen(
+                            viewModel =
+                                viewModel(
+                                    viewModelStoreOwner = settingsEntry,
                                     factory =
                                         SettingsViewModel.Factory(
                                             applicationContext,

@@ -106,12 +106,12 @@ android {
             isMinifyEnabled = true
             signingConfig = null
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            resValue("string", "lemuroid_name", "Lemuroid RG477M")
+            resValue("string", "lemuroid_name", "Lemuroid Handheld Edition")
         }
         getByName("debug") {
             signingConfig = null
             versionNameSuffix = "-DEBUG"
-            resValue("string", "lemuroid_name", "Lemuroid RG477M")
+            resValue("string", "lemuroid_name", "Lemuroid Handheld Edition")
         }
     }
 

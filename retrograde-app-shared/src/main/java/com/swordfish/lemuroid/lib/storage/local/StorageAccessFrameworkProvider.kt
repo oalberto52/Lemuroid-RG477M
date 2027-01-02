@@ -11,13 +11,11 @@ import com.swordfish.lemuroid.common.kotlin.writeToFile
 import com.swordfish.lemuroid.lib.R
 import com.swordfish.lemuroid.lib.library.db.entity.DataFile
 import com.swordfish.lemuroid.lib.library.db.entity.Game
-import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
 import com.swordfish.lemuroid.lib.storage.BaseStorageFile
 import com.swordfish.lemuroid.lib.storage.RomFiles
 import com.swordfish.lemuroid.lib.storage.StorageFile
 import com.swordfish.lemuroid.lib.storage.StorageProvider
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import timber.log.Timber
 import java.io.File
@@ -37,41 +35,56 @@ class StorageAccessFrameworkProvider(
 
     override val enabledByDefault = true
 
-    override fun listBaseStorageFiles(): Flow<List<BaseStorageFile>> =
-        getExternalFolder()?.let { folder ->
-            traverseDirectoryEntries(Uri.parse(folder))
-        } ?: emptyFlow()
+    fun registeredDirectories() = RomDirectories.read(context)
+
+    fun removeDirectory(entry: RomDirectories.Entry) = RomDirectories.remove(context, entry)
+
+    override fun listBaseStorageFiles(): Flow<List<BaseStorageFile>> = flow {
+        registeredDirectories().filterNot { it.isShortcut }.forEach { entry ->
+            listBaseStorageFiles(entry).collect { emit(it) }
+        }
+    }
+
+    fun scanScopes(entry: RomDirectories.Entry): List<RomDirectories.Entry> =
+        listOf(entry) + registeredDirectories().filter {
+            !it.isShortcut && it.uri != entry.owner && entry.isAncestorOf(it)
+        }
+
+    fun listBaseStorageFiles(entry: RomDirectories.Entry): Flow<List<BaseStorageFile>> = flow {
+        check(RomDirectories.hasReadPermission(context, entry.owner)) { "ROM folder permission missing: ${entry.documentId}" }
+        val separatelyOwned = scanScopes(entry).drop(1).map { it.documentId }.toSet()
+        traverseDirectoryEntries(Uri.parse(entry.owner), entry.documentId, separatelyOwned).collect { emit(it) }
+    }
+
+    fun listBaseStorageFilesForGame(game: Game): Flow<List<BaseStorageFile>> {
+        val root = registeredDirectories().firstOrNull { !it.isShortcut && it.matchesFile(game.fileUri) }
+            ?: error("Game folder is not registered")
+        return listBaseStorageFiles(root)
+    }
 
     override fun getStorageFile(baseStorageFile: BaseStorageFile): StorageFile? =
         DocumentFileParser.parseDocumentFile(context, baseStorageFile)
 
-    private fun getExternalFolder(): String? {
-        val prefString = context.getString(R.string.pref_key_extenral_folder)
-        val preferenceManager = SharedPreferencesHelper.getLegacySharedPreferences(context)
-        return preferenceManager.getString(prefString, null)
-    }
-
-    private fun traverseDirectoryEntries(rootUri: Uri): Flow<List<BaseStorageFile>> =
+    private fun traverseDirectoryEntries(
+        rootUri: Uri,
+        rootDocumentId: String,
+        separatelyOwned: Set<String>,
+    ): Flow<List<BaseStorageFile>> =
         flow {
-            val directoryDocumentIds = mutableListOf<String>()
-            DocumentsContract.getTreeDocumentId(rootUri)?.let { directoryDocumentIds.add(it) }
+            val directoryDocumentIds = ArrayDeque<String>()
+            val visited = mutableSetOf<String>()
+            directoryDocumentIds.add(rootDocumentId)
 
             while (directoryDocumentIds.isNotEmpty()) {
-                val currentDirectoryDocumentId = directoryDocumentIds.removeAt(0)
+                val currentDirectoryDocumentId = directoryDocumentIds.removeFirst()
+                if (!visited.add(currentDirectoryDocumentId)) continue
+                // Do not index a previously registered child via the new
+                // ancestor grant: that would change its game identity.
+                if (currentDirectoryDocumentId in separatelyOwned) continue
 
-                val result =
-                    runCatching {
-                        listBaseStorageFiles(rootUri, currentDirectoryDocumentId)
-                    }
-                if (result.isFailure) {
-                    Timber.e(result.exceptionOrNull(), "Error while listing files")
-                }
-
-                val (files, directories) =
-                    result.getOrDefault(
-                        listOf<BaseStorageFile>() to listOf<String>(),
-                    )
-
+                // Listing errors must reach the indexer. An unavailable SD card
+                // must never be interpreted as an empty directory.
+                val (files, directories) = listBaseStorageFiles(rootUri, currentDirectoryDocumentId)
                 emit(files)
                 directoryDocumentIds.addAll(directories)
             }
@@ -81,6 +94,15 @@ class StorageAccessFrameworkProvider(
         treeUri: Uri,
         rootDocumentId: String,
     ): Pair<List<BaseStorageFile>, List<String>> {
+        val directoryUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocumentId)
+        val directoryCursor = checkNotNull(context.contentResolver.query(
+            directoryUri, arrayOf(DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null,
+        )) { "ROM directory unavailable: $directoryUri" }
+        directoryCursor.use {
+            check(it.moveToFirst() && it.getString(0) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                "ROM directory is not available: $directoryUri"
+            }
+        }
         val resultFiles = mutableListOf<BaseStorageFile>()
         val resultDirectories = mutableListOf<String>()
 
@@ -95,7 +117,12 @@ class StorageAccessFrameworkProvider(
                 DocumentsContract.Document.COLUMN_SIZE,
                 DocumentsContract.Document.COLUMN_MIME_TYPE,
             )
-        context.contentResolver.query(childrenUri, projection, null, null, null)?.use {
+        val cursor = checkNotNull(context.contentResolver.query(childrenUri, projection, null, null, null)) {
+            "Unable to list ROM directory: $childrenUri"
+        }
+        cursor.use {
+            check(!it.extras.getBoolean(DocumentsContract.EXTRA_LOADING, false)) { "ROM directory is still loading" }
+            check(it.extras.getString(DocumentsContract.EXTRA_ERROR) == null) { "ROM directory returned an error" }
             while (it.moveToNext()) {
                 val documentId = it.getString(0)
                 val documentName = it.getString(1)

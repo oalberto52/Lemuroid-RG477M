@@ -34,6 +34,12 @@ import com.swordfish.lemuroid.lib.storage.RomFiles
 import com.swordfish.lemuroid.lib.storage.StorageFile
 import com.swordfish.lemuroid.lib.storage.StorageProvider
 import com.swordfish.lemuroid.lib.storage.StorageProviderRegistry
+import com.swordfish.lemuroid.lib.storage.local.LocalStorageProvider
+import com.swordfish.lemuroid.lib.storage.local.StorageAccessFrameworkProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import java.io.File
 import dagger.Lazy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -61,45 +67,98 @@ class LemuroidLibrary(
         val gamesFound: Int,
     )
 
-    fun indexLibrary(): Flow<IndexProgress> =
+    fun indexLibrary(directoryUri: String? = null, removeDirectory: Boolean = false): Flow<IndexProgress> =
         flow {
-            val startedAtMs = System.currentTimeMillis()
-            var filesProcessed = 0
-            var gamesFound = 0
-
-            try {
-                indexProviders(startedAtMs).collect { batch ->
-                    filesProcessed += batch.filesProcessed
-                    gamesFound += batch.gamesFound
-                    emit(IndexProgress(filesProcessed, gamesFound))
+            val registry = storageProviderRegistry.get()
+            val saf = registry.providers.filterIsInstance<StorageAccessFrameworkProvider>().firstOrNull()
+            if (removeDirectory) {
+                val provider = checkNotNull(saf)
+                val entry = provider.registeredDirectories().firstOrNull { it.uri == directoryUri }
+                    ?: return@flow
+                currentCoroutineContext().ensureActive()
+                if (!entry.isShortcut) {
+                    check(provider.registeredDirectories().none { !it.isShortcut && it.isAncestorOf(entry) }) {
+                        "Remove the ancestor first to preserve directory identity"
+                    }
+                    // Explicitly confirmed removal: remove library records only,
+                    // never ROMs, BIOS, or save files.
+                    cleanUpScope(Long.MAX_VALUE, entry::matchesFile)
                 }
-            } catch (e: Throwable) {
-                Timber.e(e, "Library indexing stopped due to exception")
-            } finally {
-                cleanUp(startedAtMs)
+                provider.removeDirectory(entry)
+                emit(IndexProgress(0, 0))
+                return@flow
             }
 
-            val executionTime = System.currentTimeMillis() - startedAtMs
-            Timber.i("Library indexing completed in: $executionTime ms")
-        }
+            val startedAtMs = System.currentTimeMillis()
+            val metadata = gameMetadataProvider.get()
+            var filesProcessed = 0
+            var gamesFound = 0
+            var firstFailure: Exception? = null
 
-    @OptIn(FlowPreview::class)
-    private fun indexProviders(startedAtMs: Long): Flow<IndexProgress> {
-        val gameMetadata = gameMetadataProvider.get()
-        val enabledProviders = storageProviderRegistry.get().enabledProviders
-        return enabledProviders
-            .asFlow()
-            .flatMapConcat { indexSingleProvider(it, startedAtMs, gameMetadata) }
-    }
+            suspend fun scan(
+                provider: StorageProvider,
+                files: Flow<List<BaseStorageFile>>,
+                belongsToScope: ((String) -> Boolean)?,
+            ) {
+                try {
+                    indexSingleProvider(provider, files, startedAtMs, metadata).collect { batch ->
+                        filesProcessed += batch.filesProcessed
+                        gamesFound += batch.gamesFound
+                        emit(IndexProgress(filesProcessed, gamesFound))
+                    }
+                    currentCoroutineContext().ensureActive()
+                    // Only a fully enumerated scope may prune stale records.
+                    belongsToScope?.let { cleanUpScope(startedAtMs, it) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.e(e, "ROM directory scan failed; retaining its existing records")
+                    if (firstFailure == null) firstFailure = e
+                }
+            }
+
+            if (directoryUri != null) {
+                val provider = checkNotNull(saf)
+                val entry = provider.registeredDirectories().firstOrNull { it.uri == directoryUri }
+                    ?: return@flow // A queued scan of a removed directory.
+                provider.scanScopes(entry).forEach { scope ->
+                    scan(provider, provider.listBaseStorageFiles(scope), scope::matchesFile)
+                }
+            } else {
+                registry.enabledProviders.forEach { provider ->
+                    when (provider) {
+                        is StorageAccessFrameworkProvider -> {
+                            provider.registeredDirectories().filterNot { it.isShortcut }.forEach { entry ->
+                                scan(provider, provider.listBaseStorageFiles(entry), entry::matchesFile)
+                            }
+                        }
+                        is LocalStorageProvider -> {
+                            val root = provider.scanRoot().absolutePath.trimEnd(File.separatorChar)
+                            scan(provider, provider.listBaseStorageFiles()) { uriString ->
+                                val uri = Uri.parse(uriString)
+                                uri.scheme == "file" &&
+                                    uri.path?.let { it == root || it.startsWith(root + File.separator) } == true
+                            }
+                        }
+                        else -> scan(provider, provider.listBaseStorageFiles(), null)
+                    }
+                }
+            }
+
+            // BIOS are installed assets, not scoped ROM records. Never prune
+            // them as a side effect of a directory scan.
+            firstFailure?.let { throw it }
+            Timber.i("Library indexing completed in: ${System.currentTimeMillis() - startedAtMs} ms")
+        }
 
     @OptIn(FlowPreview::class)
     private fun indexSingleProvider(
         provider: StorageProvider,
+        filesFlow: Flow<List<BaseStorageFile>>,
         startedAtMs: Long,
         gameMetadata: GameMetadataProvider,
     ): Flow<IndexProgress> =
-        provider
-            .listBaseStorageFiles()
+        filesFlow
             .flatMapConcat { files ->
                 val (biosFiles, gameFiles) = files.partition { file ->
                     file.path
@@ -323,20 +382,19 @@ class LemuroidLibrary(
         runCatching { provider.getStorageFile(baseStorageFile) }
             .getOrNull()
 
-    private fun cleanUp(startedAtMs: Long) {
-        kotlin.runCatching {
-            removeDeletedBios(startedAtMs)
-        }
-        kotlin.runCatching {
-            removeDeletedGames(startedAtMs)
-        }
-        kotlin.runCatching {
-            removeDeletedDataFiles(startedAtMs)
-        }
-    }
+    private fun cleanUpScope(startedAtMs: Long, belongsToScope: (String) -> Boolean) {
+        val games = retrogradedb.gameDao().selectByLastIndexedAtLessThan(startedAtMs)
+            .filter { belongsToScope(it.fileUri) }
+        val dataFiles = retrogradedb.dataFileDao().selectByLastIndexedAtLessThan(startedAtMs)
+            .filter { belongsToScope(it.fileUri) }
 
-    private fun removeDeletedBios(startedAtMs: Long) {
-        biosManager.deleteBiosBefore(startedAtMs)
+        retrogradedb.runInTransaction {
+            retrogradedb.dataFileDao().delete(dataFiles)
+            retrogradedb.gameDao().delete(games)
+        }
+        // Do not delete a cover until its database row was successfully removed.
+        runCatching { customCoverManager.deleteCoversForGames(games) }
+            .onFailure { Timber.w(it, "Could not clean unused custom covers") }
     }
 
     private fun sortedFilesForScanning(groupedStorageFile: GroupedStorageFiles): List<BaseStorageFile> =
@@ -374,22 +432,6 @@ class LemuroidLibrary(
         )
     }
 
-    private fun removeDeletedDataFiles(startedAtMs: Long) {
-        Timber.d("Deleting data files from db before: $startedAtMs")
-        val dataFiles = retrogradedb.dataFileDao().selectByLastIndexedAtLessThan(startedAtMs)
-        retrogradedb.dataFileDao().delete(dataFiles)
-    }
-
-    private fun removeDeletedGames(startedAtMs: Long) {
-        Timber.d("Deleting games from db before: $startedAtMs")
-        val games = retrogradedb.gameDao().selectByLastIndexedAtLessThan(startedAtMs)
-
-        // Clean up custom cover files before removing the database rows
-        customCoverManager.deleteCoversForGames(games)
-
-        retrogradedb.gameDao().delete(games)
-    }
-
     suspend fun updateGamePresentation(
         original: Game,
         draft: Game,
@@ -413,9 +455,13 @@ class LemuroidLibrary(
     suspend fun resolveDefaultGame(game: Game): Game =
         withContext(Dispatchers.IO) {
             val provider = storageProviderRegistry.get().getProvider(game)
+            val files = if (provider is StorageAccessFrameworkProvider) {
+                provider.listBaseStorageFilesForGame(game)
+            } else {
+                provider.listBaseStorageFiles()
+            }
             val groupedFile =
-                provider
-                    .listBaseStorageFiles()
+                files
                     .mapNotNull { files ->
                         StorageFilesMerger
                             .mergeDataFiles(provider, files)

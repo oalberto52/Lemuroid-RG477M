@@ -43,6 +43,7 @@ class InputDeviceManager(
     fun getGameShortcutsObservable(): Flow<Map<InputDevice, List<GameShortcut>>> =
         getEnabledInputsObservable()
             .flatMapLatest { devices ->
+                if (devices.isEmpty()) return@flatMapLatest flowOf(emptyMap())
                 val allShortcutFlows = devices.map { device -> getShortcutBindingsFlow(device).map { device to it } }
                 combine(allShortcutFlows) { it.toMap() }
             }
@@ -96,6 +97,7 @@ class InputDeviceManager(
         device: InputDevice,
         type: GameShortcutType,
     ): GameShortcut? {
+        if (preference == "disabled") return null
         return if (preference.isNullOrEmpty()) {
             GameShortcut.getDefault(device, type)
         } else {
@@ -160,13 +162,41 @@ class InputDeviceManager(
         inputDevice: InputDevice,
         shortcutType: GameShortcutType,
         inputKeys: Pair<InputKey, InputKey>,
-    ) = withContext(Dispatchers.IO) {
-        sharedPreferencesFactory.get().edit(commit = true) {
-            val key = computeGameShortcutPreference(inputDevice, shortcutType)
-            val value = Json.encodeToString(bindingsComboSerializer, inputKeys)
-            putString(key, value)
+    ): Boolean = withContext(Dispatchers.IO) {
+        val keys = setOf(inputKeys.first.keyCode, inputKeys.second.keyCode)
+        if (keys.contains(KeyEvent.KEYCODE_UNKNOWN)) return@withContext false
+
+        val conflict = getCurrentShortcuts(inputDevice).any {
+            it.type != shortcutType &&
+                (it.keys.containsAll(keys) || keys.containsAll(it.keys))
         }
+        if (conflict) return@withContext false
+
+        val key = computeGameShortcutPreference(inputDevice, shortcutType)
+        val value = Json.encodeToString(bindingsComboSerializer, inputKeys)
+        sharedPreferencesFactory.get().edit(commit = true) { putString(key, value) }
+        true
     }
+
+    suspend fun disableShortcut(inputDevice: InputDevice, type: GameShortcutType) =
+        withContext(Dispatchers.IO) {
+            sharedPreferencesFactory.get().edit(commit = true) {
+                putString(computeGameShortcutPreference(inputDevice, type), "disabled")
+            }
+        }
+
+    suspend fun resetShortcut(inputDevice: InputDevice, type: GameShortcutType): Boolean =
+        withContext(Dispatchers.IO) {
+            val defaults = GameShortcut.getDefault(inputDevice, type)
+            if (defaults != null && getCurrentShortcuts(inputDevice).any {
+                    it.type != type &&
+                        (it.keys.containsAll(defaults.keys) || defaults.keys.containsAll(it.keys))
+                }) return@withContext false
+            sharedPreferencesFactory.get().edit(commit = true) {
+                remove(computeGameShortcutPreference(inputDevice, type))
+            }
+            true
+        }
 
     suspend fun resetAllBindings() =
         withContext(Dispatchers.IO) {

@@ -1,6 +1,5 @@
 package com.swordfish.lemuroid.app.mobile.feature.settings.general
 
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.RowScope
@@ -8,11 +7,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.documentfile.provider.DocumentFile
 import androidx.navigation.NavController
 import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.app.mobile.feature.main.MainRoute
@@ -54,11 +51,6 @@ private fun SettingsScreenContent(
     viewModel: SettingsViewModel,
     navController: NavController,
 ) {
-    val state =
-        viewModel.uiState
-            .collectAsState(SettingsViewModel.State())
-            .value
-
     val scanInProgress =
         viewModel.directoryScanInProgress
             .collectAsState(false)
@@ -71,24 +63,56 @@ private fun SettingsScreenContent(
 
     LemuroidSettingsPage(modifier = modifier) {
         RomsSettings(
-            state = state,
-            onChangeFolder = { viewModel.changeLocalStorageFolder() },
+            onManageDirectories = { navController.navigateToRoute(MainRoute.SETTINGS_ROM_DIRECTORIES) },
             indexingInProgress = indexingInProgress,
             scanInProgress = scanInProgress,
         )
         GeneralSettings()
         InputSettings(navController = navController)
-        SaveInventorySettings(viewModel, indexingInProgress || scanInProgress)
-        SaveBackupSettings(viewModel, indexingInProgress || scanInProgress)
-        AutomaticBackupSettings(viewModel, indexingInProgress || scanInProgress)
-        DriveBackupSettings(viewModel, indexingInProgress || scanInProgress)
-        DriveAutomaticBackupSettings(viewModel, indexingInProgress || scanInProgress)
         MiscSettings(
             indexingInProgress = indexingInProgress,
-            isSaveSyncSupported = state.isSaveSyncSupported,
             navController = navController,
         )
     }
+}
+
+@Composable
+fun SaveManagementScreen(
+    modifier: Modifier = Modifier,
+    viewModel: SettingsViewModel,
+    navController: NavController,
+) {
+    val state = viewModel.uiState.collectAsState(SettingsViewModel.State()).value
+    val scanInProgress = viewModel.directoryScanInProgress.collectAsState(false).value
+    val indexingInProgress = viewModel.indexingInProgress.collectAsState(false).value
+    val libraryBusy = indexingInProgress || scanInProgress
+
+    LemuroidScaffold(
+        modifier = modifier,
+        navController = navController,
+        title = { Text(stringResource(R.string.settings_save_hub_title)) },
+        actions = {},
+        content = { padding ->
+            LemuroidSettingsPage(modifier = Modifier.padding(padding)) {
+                SaveInventorySettings(viewModel, libraryBusy)
+                SaveBackupSettings(viewModel, libraryBusy)
+                AutomaticBackupSettings(viewModel, libraryBusy)
+                DriveBackupSettings(viewModel, libraryBusy)
+                DriveAutomaticBackupSettings(viewModel, libraryBusy)
+                if (state.isSaveSyncSupported) {
+                    LemuroidSettingsGroup(
+                        title = { Text(stringResource(R.string.settings_save_hub_legacy_title)) },
+                    ) {
+                        LemuroidSettingsMenuLink(
+                            title = { Text(stringResource(R.string.settings_title_save_sync)) },
+                            subtitle = { Text(stringResource(R.string.settings_description_save_sync)) },
+                            onClick = { navController.navigateToRoute(MainRoute.SETTINGS_SAVE_SYNC) },
+                        )
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -203,21 +227,16 @@ private fun AutomaticBackupSettings(viewModel: SettingsViewModel, libraryBusy: B
 @Composable
 private fun MiscSettings(
     indexingInProgress: Boolean,
-    isSaveSyncSupported: Boolean,
     navController: NavController,
 ) {
     LemuroidSettingsGroup(
         title = { Text(text = stringResource(id = R.string.settings_category_misc)) },
     ) {
-        if (isSaveSyncSupported) {
-            LemuroidSettingsMenuLink(
-                title = { Text(text = stringResource(id = R.string.settings_title_save_sync)) },
-                subtitle = {
-                    Text(text = stringResource(id = R.string.settings_description_save_sync))
-                },
-                onClick = { navController.navigateToRoute(MainRoute.SETTINGS_SAVE_SYNC) },
-            )
-        }
+        LemuroidSettingsMenuLink(
+            title = { Text(stringResource(R.string.settings_save_hub_title)) },
+            subtitle = { Text(stringResource(R.string.settings_save_hub_description)) },
+            onClick = { navController.navigateToRoute(MainRoute.SETTINGS_SAVE_HUB) },
+        )
         LemuroidSettingsMenuLink(
             title = { Text(text = stringResource(id = R.string.settings_title_open_cores_selection)) },
             subtitle = {
@@ -322,29 +341,17 @@ private fun GeneralSettings() {
 
 @Composable
 private fun RomsSettings(
-    state: SettingsViewModel.State,
-    onChangeFolder: () -> Unit,
+    onManageDirectories: () -> Unit,
     indexingInProgress: Boolean,
     scanInProgress: Boolean,
 ) {
     val context = LocalContext.current
 
-    val currentDirectory = state.currentDirectory
-    val emptyDirectory = stringResource(R.string.none)
-
-    val currentDirectoryName =
-        remember(state.currentDirectory) {
-            runCatching {
-                DocumentFile.fromTreeUri(context, Uri.parse(currentDirectory))?.name
-            }.getOrNull() ?: emptyDirectory
-        }
-
     LemuroidSettingsGroup(title = { Text(text = stringResource(id = R.string.roms)) }) {
         LemuroidSettingsMenuLink(
-            title = { Text(text = stringResource(id = R.string.directory)) },
-            subtitle = { Text(text = currentDirectoryName) },
-            onClick = { onChangeFolder() },
-            enabled = !indexingInProgress,
+            title = { Text(stringResource(R.string.settings_rom_directories_title)) },
+            subtitle = { Text(stringResource(R.string.settings_rom_directories_description)) },
+            onClick = onManageDirectories,
         )
         if (scanInProgress) {
             LemuroidSettingsMenuLink(

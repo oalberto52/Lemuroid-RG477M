@@ -4,13 +4,17 @@ import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.stringResource
+import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.LemuroidAlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.remember
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.swordfish.lemuroid.app.mobile.feature.app.LemuroidApp
 import com.swordfish.lemuroid.app.mobile.feature.app.LemuroidAppViewModel
@@ -46,28 +50,43 @@ class GamePadShortcutBindingActivity : RetrogradeActivity() {
                 LemuroidAlertDialog(
                     modifier =
                         Modifier
+                            .onPreviewKeyEvent {
+                                val handled = shortcutBindingUpdater.handleKeyEvent(it.nativeKeyEvent, this@GamePadShortcutBindingActivity)
+                                if (shortcutBindingUpdater.completed) finish()
+                                handled
+                            }
                             .focusRequester(focusRequester)
                             .focusable()
-                            .onKeyEvent { handleKeyEvent(it.nativeKeyEvent) }
                             .onGloballyPositioned { focusRequester.requestFocus() },
                     title = { Text(text = shortcutBindingUpdater.getTitle(applicationContext)) },
-                    text = { Text(text = shortcutBindingUpdater.getMessage(applicationContext)) },
+                    text = {
+                        Column {
+                            Text(text = shortcutBindingUpdater.getMessage(applicationContext))
+                            TextButton(onClick = {
+                                shortcutBindingUpdater.disable()
+                                finish()
+                            }) { Text(stringResource(R.string.he_shortcut_disable)) }
+                            TextButton(onClick = {
+                                if (shortcutBindingUpdater.reset(this@GamePadShortcutBindingActivity)) finish()
+                            }) { Text(stringResource(R.string.he_shortcut_reset)) }
+                        }
+                    },
                     onDismissRequest = { finish() },
-                    confirmButton = {},
+                    confirmButton = {
+                        TextButton(onClick = { finish() }) { Text(stringResource(android.R.string.cancel)) }
+                    },
                 )
             }
         }
     }
 
-    private fun handleKeyEvent(event: KeyEvent): Boolean {
-        Timber.i("Received key event: $event")
-        val result = shortcutBindingUpdater.handleKeyEvent(event)
-
-        if (event.action == KeyEvent.ACTION_UP && result) {
-            finish()
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!::shortcutBindingUpdater.isInitialized) return super.dispatchKeyEvent(event)
+        if (shortcutBindingUpdater.handleKeyEvent(event, this)) {
+            if (shortcutBindingUpdater.completed) finish()
+            return true
         }
-
-        return result
+        return super.dispatchKeyEvent(event)
     }
 
     @dagger.Module

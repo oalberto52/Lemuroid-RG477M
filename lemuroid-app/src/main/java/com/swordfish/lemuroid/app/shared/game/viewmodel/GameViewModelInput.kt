@@ -17,7 +17,6 @@ import com.swordfish.lemuroid.app.shared.settings.GameShortcutType
 import com.swordfish.lemuroid.common.coroutines.launchOnState
 import com.swordfish.lemuroid.common.coroutines.safeCollect
 import com.swordfish.lemuroid.common.kotlin.NTuple2
-import com.swordfish.lemuroid.common.kotlin.NTuple4
 import com.swordfish.lemuroid.common.kotlin.filterNotNullValues
 import com.swordfish.lemuroid.common.kotlin.toIndexedMap
 import com.swordfish.lemuroid.common.kotlin.zipOnKeys
@@ -298,8 +297,11 @@ class GameViewModelInput(
             }
     }
 
+    fun requestShortcutMenu() {
+        scope.launch { sideEffects.showMenu(tilt, this@GameViewModelInput) }
+    }
+
     private suspend fun initializeGamePadKeysFlow() {
-        val pressedKeys = mutableSetOf<Int>()
 
         val filteredKeyEvents =
             keyEventsFlow
@@ -310,17 +312,15 @@ class GameViewModelInput(
 
         val combinedObservable =
             combine(
-                inputDeviceManager.getGameShortcutsObservable(),
                 inputDeviceManager.getGamePadsPortMapperObservable(),
                 inputDeviceManager.getInputBindingsObservable(),
                 filteredKeyEvents,
-                ::NTuple4,
+                ::Triple,
             )
 
         combinedObservable
-            .onStart { pressedKeys.clear() }
-            .onCompletion { pressedKeys.clear() }
-            .safeCollect { (shortcuts, ports, bindings, event) ->
+            .distinctUntilChanged { old, new -> old.third == new.third }
+            .safeCollect { (ports, bindings, event) ->
                 val (device, action, keyCode) = event
                 val port = ports(device)
                 val bindKeyCode = bindings(device)[InputKey(keyCode)]?.keyCode ?: keyCode
@@ -331,23 +331,6 @@ class GameViewModelInput(
                         return@safeCollect
                     }
 
-                    if (action == KeyEvent.ACTION_DOWN) {
-                        pressedKeys.add(keyCode)
-                    } else if (action == KeyEvent.ACTION_UP) {
-                        pressedKeys.remove(keyCode)
-                    }
-
-                    shortcuts[device]?.forEach { shortcut ->
-                        if (shortcut.keys.isNotEmpty() && pressedKeys.containsAll(shortcut.keys)) {
-                            when (shortcut.type) {
-                                GameShortcutType.MENU -> sideEffects.showMenu(tilt, this)
-                                GameShortcutType.QUICK_LOAD -> sideEffects.loadQuickSave()
-                                GameShortcutType.QUICK_SAVE -> sideEffects.saveQuickSave()
-                                GameShortcutType.TOGGLE_FAST_FORWARD -> sideEffects.toggleFastForward()
-                            }
-                            return@safeCollect
-                        }
-                    }
                 }
 
                 port?.let {

@@ -3,14 +3,14 @@ package com.swordfish.lemuroid.app.shared.settings
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.app.shared.library.LibraryIndexScheduler
 import com.swordfish.lemuroid.app.utils.android.displayErrorDialog
 import com.swordfish.lemuroid.lib.android.RetrogradeActivity
-import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
 import com.swordfish.lemuroid.lib.storage.DirectoriesManager
+import com.swordfish.lemuroid.lib.storage.local.RomDirectories
 import javax.inject.Inject
 
 class StorageFrameworkPickerLauncher : RetrogradeActivity() {
@@ -50,42 +50,30 @@ class StorageFrameworkPickerLauncher : RetrogradeActivity() {
         super.onActivityResult(requestCode, resultCode, resultData)
 
         if (requestCode == REQUEST_CODE_PICK_FOLDER && resultCode == Activity.RESULT_OK) {
-            val sharedPreferences = SharedPreferencesHelper.getLegacySharedPreferences(this)
-            val preferenceKey = getString(com.swordfish.lemuroid.lib.R.string.pref_key_extenral_folder)
-
-            val currentValue: String? = sharedPreferences.getString(preferenceKey, null)
-            val newValue = resultData?.data
-
-            if (newValue != null && newValue.toString() != currentValue) {
-                updatePersistableUris(newValue)
-
-                sharedPreferences.edit().apply {
-                    this.putString(preferenceKey, newValue.toString())
-                    this.apply()
+            resultData?.data?.let { uri ->
+                try {
+                    val (result, entry) = RomDirectories.add(this, uri)
+                    if (entry != null) {
+                        if (result == RomDirectories.AddResult.ADDED_PARENT) {
+                            Toast.makeText(this, R.string.settings_rom_directories_parent_added, Toast.LENGTH_LONG).show()
+                        } else {
+                            LibraryIndexScheduler.scheduleLibrarySync(applicationContext, entry.uri)
+                        }
+                    } else {
+                        val message = when (result) {
+                            RomDirectories.AddResult.PARENT_CONFLICT -> R.string.settings_rom_directories_parent_conflict
+                            RomDirectories.AddResult.UNSUPPORTED -> R.string.settings_rom_directories_unsupported
+                            else -> R.string.settings_rom_directories_no_permission
+                        }
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    }
+                } catch (e: Exception) {
+                    timber.log.Timber.e(e, "Could not register ROM directory")
+                    Toast.makeText(this, R.string.settings_rom_directories_error, Toast.LENGTH_LONG).show()
                 }
             }
-
-            startLibraryIndexWork()
         }
         finish()
-    }
-
-    private fun updatePersistableUris(uri: Uri) {
-        contentResolver.persistedUriPermissions
-            .filter { it.isReadPermission }
-            .filter { it.uri != uri }
-            .forEach {
-                contentResolver.releasePersistableUriPermission(
-                    it.uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-            }
-
-        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-
-    private fun startLibraryIndexWork() {
-        LibraryIndexScheduler.scheduleLibrarySync(applicationContext)
     }
 
     companion object {

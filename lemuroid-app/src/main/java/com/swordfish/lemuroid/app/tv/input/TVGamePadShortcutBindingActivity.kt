@@ -32,15 +32,15 @@ class TVGamePadShortcutBindingActivity : BaseTVActivity() {
     override fun onKeyDown(
         keyCode: Int,
         event: KeyEvent,
-    ): Boolean = shortcutBindingUpdater.handleKeyEvent(event)
+    ): Boolean = shortcutBindingUpdater.handleKeyEvent(event, this)
 
     override fun onKeyUp(
         keyCode: Int,
         event: KeyEvent,
     ): Boolean {
-        val result = shortcutBindingUpdater.handleKeyEvent(event)
+        val result = shortcutBindingUpdater.handleKeyEvent(event, this)
 
-        if (result) {
+        if (shortcutBindingUpdater.completed) {
             finish()
         }
 

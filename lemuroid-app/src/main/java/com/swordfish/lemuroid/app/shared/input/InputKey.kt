@@ -14,6 +14,7 @@ value class InputKey(
             KeyEvent.KEYCODE_BUTTON_THUMBL -> "L3"
             KeyEvent.KEYCODE_BUTTON_THUMBR -> "R3"
             KeyEvent.KEYCODE_BUTTON_MODE -> "Options"
+            KeyEvent.KEYCODE_F10 -> if (android.os.Build.MODEL.equals("RG477M", true)) "RG (F10)" else "F10"
             KeyEvent.KEYCODE_UNKNOWN -> " - "
             else ->
                 KeyEvent

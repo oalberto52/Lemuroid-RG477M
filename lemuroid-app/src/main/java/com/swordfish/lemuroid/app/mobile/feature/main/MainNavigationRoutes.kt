@@ -110,6 +110,16 @@ enum class MainRoute(
         route = "settings/home",
         titleId = R.string.title_settings,
     ),
+    SETTINGS_ROM_DIRECTORIES(
+        route = "settings/rom-directories",
+        titleId = R.string.settings_rom_directories_title,
+        parent = SETTINGS,
+    ),
+    SETTINGS_SAVE_HUB(
+        route = "settings/save-management",
+        titleId = R.string.settings_save_hub_title,
+        parent = SETTINGS,
+    ),
     SETTINGS_ADVANCED(
         route = "settings/advanced",
         titleId = R.string.settings_title_advanced_settings,

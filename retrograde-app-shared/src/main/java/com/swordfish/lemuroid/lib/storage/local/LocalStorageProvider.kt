@@ -55,7 +55,9 @@ class LocalStorageProvider(
     override val enabledByDefault = true
 
     override fun listBaseStorageFiles(): Flow<List<BaseStorageFile>> =
-        walkDirectory(getExternalFolder() ?: directoriesManager.getInternalRomsDirectory())
+        walkDirectory(scanRoot())
+
+    fun scanRoot(): File = getExternalFolder() ?: directoriesManager.getInternalRomsDirectory()
 
     override fun getStorageFile(baseStorageFile: BaseStorageFile): StorageFile? =
         DocumentFileParser.parseDocumentFile(context, baseStorageFile)
@@ -76,7 +78,8 @@ class LocalStorageProvider(
                     directory
                         .listFiles()
                         ?.filterNot { it.name.startsWith(".") }
-                        ?.groupBy { it.isDirectory } ?: mapOf()
+                        ?.groupBy { it.isDirectory }
+                        ?: error("Unable to list ROM directory: $directory")
 
                 val newDirectories = groups[true] ?: listOf()
                 val newFiles = groups[false] ?: listOf()

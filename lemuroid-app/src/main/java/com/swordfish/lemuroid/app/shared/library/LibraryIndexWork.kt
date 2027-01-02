@@ -16,6 +16,7 @@ import dagger.Binds
 import dagger.android.AndroidInjector
 import dagger.multibindings.IntoMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -48,7 +49,10 @@ class LibraryIndexWork(
                 kotlin.runCatching {
                     val progressMessages =
                         lemuroidLibrary
-                            .indexLibrary()
+                            .indexLibrary(
+                                inputData.getString(LibraryIndexScheduler.DIRECTORY_URI),
+                                inputData.getBoolean(LibraryIndexScheduler.REMOVE_DIRECTORY, false),
+                            )
                             .map { progress ->
                                 applicationContext.getString(
                                     R.string.background_scan_progress,
@@ -64,12 +68,13 @@ class LibraryIndexWork(
             }
 
         result.onFailure {
+            if (it is CancellationException) throw it
             Timber.e(it, "Library indexing work terminated with an exception:")
         }
 
         LibraryIndexScheduler.scheduleCoreUpdate(applicationContext)
 
-        return Result.success()
+        return if (result.isSuccess) Result.success() else Result.failure()
     }
 
     @dagger.Module(subcomponents = [Subcomponent::class])

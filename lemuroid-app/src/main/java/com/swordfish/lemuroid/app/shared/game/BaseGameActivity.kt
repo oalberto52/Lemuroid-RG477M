@@ -29,6 +29,8 @@ import com.swordfish.lemuroid.app.shared.game.viewmodel.GameViewModelSideEffects
 import com.swordfish.lemuroid.app.shared.input.InputDeviceManager
 import com.swordfish.lemuroid.app.shared.rumble.RumbleManager
 import com.swordfish.lemuroid.app.shared.settings.ControllerConfigsManager
+import com.swordfish.lemuroid.app.shared.settings.GameShortcut
+import com.swordfish.lemuroid.app.shared.settings.GameShortcutType
 import com.swordfish.lemuroid.app.tv.game.TVGameActivity
 import com.swordfish.lemuroid.common.coroutines.launchOnState
 import com.swordfish.lemuroid.common.displayToast
@@ -91,9 +93,12 @@ abstract class BaseGameActivity : ImmersiveActivity() {
 
     private val startGameTime = System.currentTimeMillis()
     private var finishTriggered = false
-    private var hotkeyPressed = false
-    private var fastForwardHeld = false
-    private val consumedHotkeys = mutableSetOf<Int>()
+    private var primaryInputId: Int? = null
+    private var activeShortcuts: List<GameShortcut> = emptyList()
+    private val downShortcutKeys = linkedMapOf<Pair<Int, Int>, KeyEvent>()
+    private val forwardedShortcutKeys = mutableSetOf<Pair<Int, Int>>()
+    private val consumedShortcutKeys = mutableSetOf<Pair<Int, Int>>()
+    private val reservedBackKeys = mutableSetOf<Pair<Int, Int>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -130,6 +135,14 @@ abstract class BaseGameActivity : ImmersiveActivity() {
         }
 
         baseGameScreenViewModel = viewModel
+
+        lifecycleScope.launch {
+            inputDeviceManager.getGameShortcutsObservable().collect { shortcuts ->
+                val primary = shortcuts.entries.firstOrNull()
+                primaryInputId = primary?.key?.id
+                activeShortcuts = primary?.value.orEmpty()
+            }
+        }
 
         setContent {
             LemuroidApp(
@@ -300,108 +313,110 @@ abstract class BaseGameActivity : ImmersiveActivity() {
         baseGameScreenViewModel.toggleFastForward()
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val key = event.keyCode
+    private fun legacyDirectFastForward(): Boolean {
+        val safeControllers = setOf(
+            "GB", "NES", "SNES", "GBA", "GENESIS_3", "GENESIS_6",
+            "ATARI2600", "ATARI7800", "SMS", "GG", "LYNX", "NGP",
+            "PSP", "DESMUME", "MELONDS",
+        )
+        val controllers = systemCoreConfig.controllerConfigs.values.flatten()
+        return controllers.isNotEmpty() && controllers.all { it.touchControllerID.name in safeControllers }
+    }
 
-        if (key == KeyEvent.KEYCODE_F10) {
-            hotkeyPressed = event.action == KeyEvent.ACTION_DOWN
+    private fun runShortcut(type: GameShortcutType) {
+        val state = baseGameScreenViewModel.state.value
+        if (state.session != SessionState.Ready || state.busy) return
+        when (type) {
+            GameShortcutType.MENU -> baseGameScreenViewModel.inputs.requestShortcutMenu()
+            GameShortcutType.QUICK_SAVE -> performSaveQuickSave()
+            GameShortcutType.QUICK_LOAD -> performLoadQuickSave()
+            GameShortcutType.TOGGLE_FAST_FORWARD ->
+                if (system.fastForwardSupport) performToggleFastForward()
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!::baseGameScreenViewModel.isInitialized) return super.dispatchKeyEvent(event)
+        val key = event.keyCode
+        val physical = event.deviceId to key
+
+        if (event.action == KeyEvent.ACTION_UP) {
+            downShortcutKeys.remove(physical)
+            forwardedShortcutKeys.remove(physical)
+            val reservedBack = reservedBackKeys.remove(physical)
+            if (consumedShortcutKeys.remove(physical)) {
+                if (reservedBack && !event.isCanceled) runShortcut(GameShortcutType.MENU)
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+        if (physical in consumedShortcutKeys) return true
+        if (event.repeatCount != 0) return super.dispatchKeyEvent(event)
+
+        val specialKey = key == KeyEvent.KEYCODE_F10 || key == KeyEvent.KEYCODE_BACK
+        val shortcuts = activeShortcuts.filter {
+            it.type != GameShortcutType.TOGGLE_FAST_FORWARD || system.fastForwardSupport
+        }
+        val relevant = shortcuts.any { key in it.keys }
+        if (event.deviceId != primaryInputId && !(specialKey && relevant)) {
+            return super.dispatchKeyEvent(event)
+        }
+        if (!relevant) return super.dispatchKeyEvent(event)
+
+        downShortcutKeys[physical] = KeyEvent(event)
+        val available = downShortcutKeys.filterKeys { it !in consumedShortcutKeys || it in reservedBackKeys || it.second == KeyEvent.KEYCODE_F10 }
+        val held = available.keys.map { it.second }.toSet()
+        val matched = shortcuts
+            .filter { key in it.keys && held.containsAll(it.keys) }
+            .maxByOrNull { it.keys.size }
+            ?: shortcuts.firstOrNull {
+                it.legacyDirectFastForward && key == KeyEvent.KEYCODE_BUTTON_R2 &&
+                    legacyDirectFastForward() &&
+                    shortcuts.none { other -> other.type != it.type && key in other.keys }
+            }
+
+        if (matched != null) {
+            val members = available.filterKeys { it.second in matched.keys }
+            members.forEach { (member, original) ->
+                // A normal modifier may already have reached the emulator. Release it once.
+                if (forwardedShortcutKeys.remove(member)) {
+                    baseGameScreenViewModel.sendKeyEvent(
+                        original.keyCode, KeyEvent.changeAction(original, KeyEvent.ACTION_UP),
+                    )
+                }
+                consumedShortcutKeys.add(member)
+                reservedBackKeys.remove(member)
+            }
+            consumedShortcutKeys.add(physical)
+            runShortcut(matched.type)
             return true
         }
 
-        if (key == KeyEvent.KEYCODE_BUTTON_R2) {
-            if (event.action == KeyEvent.ACTION_UP &&
-                consumedHotkeys.remove(key)
-            ) {
-                return true
-            }
-
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                if (key in consumedHotkeys) return true
-
-                val safeControllers = setOf(
-                    "GB",
-                    "NES",
-                    "SNES",
-                    "GBA",
-                    "GENESIS_3",
-                    "GENESIS_6",
-                    "ATARI2600",
-                    "ATARI7800",
-                    "SMS",
-                    "GG",
-                    "LYNX",
-                    "NGP",
-                    "PSP",
-                    "DESMUME",
-                    "MELONDS",
-                )
-
-                val controllers =
-                    systemCoreConfig.controllerConfigs.values.flatten()
-
-                val directFastForward =
-                    controllers.isNotEmpty() &&
-                        controllers.all {
-                            it.touchControllerID.name in safeControllers
-                        }
-
-                if (system.fastForwardSupport &&
-                    event.repeatCount == 0 &&
-                    (hotkeyPressed || directFastForward)
-                ) {
-                    consumedHotkeys.add(key)
-
-                    val state = baseGameScreenViewModel.state.value
-
-                    if (state.session == SessionState.Ready && !state.busy) {
-                        performToggleFastForward()
-                    }
-
-                    return true
-                }
-            }
+        // F10 is a dedicated modifier. BACK can act as a modifier and still open the menu
+        // when released alone, so the original escape route remains available.
+        if (key == KeyEvent.KEYCODE_F10 || key == KeyEvent.KEYCODE_BACK) {
+            consumedShortcutKeys.add(physical)
+            if (key == KeyEvent.KEYCODE_BACK) reservedBackKeys.add(physical)
+            return true
         }
-
-        if (key == KeyEvent.KEYCODE_BUTTON_R1 ||
-            key == KeyEvent.KEYCODE_BUTTON_L1
-        ) {
-            if (event.action == KeyEvent.ACTION_UP &&
-                consumedHotkeys.remove(key)
-            ) {
-                return true
-            }
-
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                if (key in consumedHotkeys) return true
-
-                if (hotkeyPressed && event.repeatCount == 0) {
-                    consumedHotkeys.add(key)
-                    val state = baseGameScreenViewModel.state.value
-
-                    if (state.session == SessionState.Ready && !state.busy) {
-                        if (key == KeyEvent.KEYCODE_BUTTON_R1) {
-                            performSaveQuickSave()
-                        } else {
-                            performLoadQuickSave()
-                        }
-                    }
-                    return true
-                }
-            }
-        }
-
-        return super.dispatchKeyEvent(event)
+        val handled = super.dispatchKeyEvent(event)
+        if (handled) forwardedShortcutKeys.add(physical)
+        return handled
     }
 
     override fun onPause() {
-        hotkeyPressed = false
-        consumedHotkeys.clear()
-
-        if (fastForwardHeld) {
-            fastForwardHeld = false
-            LibretroDroidSession.frameSpeed = 1
+        downShortcutKeys.forEach { (physical, event) ->
+            if (physical in forwardedShortcutKeys) {
+                baseGameScreenViewModel.sendKeyEvent(
+                    event.keyCode, KeyEvent.changeAction(event, KeyEvent.ACTION_UP),
+                )
+            }
         }
-
+        downShortcutKeys.clear()
+        forwardedShortcutKeys.clear()
+        consumedShortcutKeys.clear()
+        reservedBackKeys.clear()
         super.onPause()
     }
 
@@ -578,4 +593,3 @@ abstract class BaseGameActivity : ImmersiveActivity() {
         }
     }
 }
-
