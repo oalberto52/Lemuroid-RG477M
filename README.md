@@ -1,41 +1,53 @@
-# Lemuroid RG477M — Community Edition
+# Lemuroid Handheld Edition
 
-An unofficial modification of Lemuroid for the Anbernic RG477M.
+An unofficial, community-maintained fork of Lemuroid,
+designed for Android handheld gaming consoles.
 
-## Custom features
+## What's new in v1.4
 
-- Function + R1: Quick save.
-- Function + L1: Quick load.
-- R2: Toggle fast-forward on supported systems.
-- BACK: Open the in-game menu.
-- Dedicated Sega CD / Mega CD category and icon.
-- No root required.
+- Customizable single-button and two-button shortcuts.
+- Per-game core settings.
+- Improved PlayStation and PlayStation 2 disc detection.
+- Improved BIOS management.
+- Manual and automatic ZIP save backups.
+- Experimental Google Drive backup and restore.
+- Individual SRAM save import and export.
+- Background backups.
+- Multiple ROM directories.
+- Independent folder scanning.
+- Automatic detection of folders containing supported ROM files.
+- Dedicated save management and backup settings.
+- Retro-modern interface and custom launcher icon.
 
-## Download
+## Device compatibility
 
-[Download Community Edition](https://github.com/oalberto52/Lemuroid-RG477M/releases/tag/v1.0-community)
+| Device | Status |
+| --- | --- |
+| Anbernic RG477M | Tested |
+| AYN Odin 2 | Tested |
+| Other ARM64 Android devices | Not yet verified |
 
-This is an experimental ARM64 pre-release.
+## Release status
 
-BIOS files and game ROMs are not included.
+Version 1.4 RC1 is currently undergoing release preparation.
 
-## Build from source
+Google Drive integration is experimental and currently
+limited to authorized test accounts.
 
-[Windows build instructions](BUILD.md)
+No game ROMs or BIOS files are included.
 
 ## Credits
 
-Full credit to [Swordfish90](https://github.com/Swordfish90)
-and all Lemuroid contributors.
-
-RG477M modifications by oalberto52.
-
-Original project:
+Original Lemuroid project:
 https://github.com/Swordfish90/Lemuroid
 
-Licensed under GPL-3.0.
+Handheld Edition modifications by Moran Alberto (oalberto52).
 
-Special thanks to Libretro and all emulator core developers.
+Special thanks to Swordfish90, the Lemuroid contributors,
+Libretro and all emulator core developers.
+
+The application retains its original GPL-3.0 license.
+Third-party components retain their respective licenses.
 
 ---
 

@@ -1,13 +1,12 @@
-# Building Lemuroid RG477M on Windows
+# Building Lemuroid Handheld Edition on Windows
 
 ## Requirements
 
 - Git for Windows
-- Android Studio
-- Android SDK Platform 37.0
+- Android Studio with bundled Java (JBR)
+- Android SDK Platform 37
 - Android SDK Build Tools 36.0.0
 - Android SDK Platform Tools
-- Java (Android Studio bundled JBR)
 - PowerShell
 
 ## 1. Clone the repository
@@ -15,19 +14,16 @@
 ```powershell
 git clone https://github.com/oalberto52/Lemuroid-RG477M.git
 cd Lemuroid-RG477M
-git checkout v1.0-community
+git checkout v1.4-RC1
 git submodule update --init --recursive
 ```
 
-## 2. Fix native library symbolic links
+## 2. Repair ARM64 symbolic links on Windows
 
-On Windows, Git may check out symbolic links as small
-text files instead of actual native libraries.
-
-The following workaround was used for the Community build:
+Git may check out symbolic links as small text files on Windows.
 
 ```powershell
-Get-ChildItem .\lemuroid-cores\bundled-cores\src\main\jniLibs -Recurse -Filter *.so |
+Get-ChildItem .\lemuroid-cores\bundled-cores\src\main\jniLibs\arm64-v8a -Filter *.so |
 Where-Object { $_.Length -lt 200 } |
 ForEach-Object {
     $target = (Get-Content -LiteralPath $_.FullName -Raw).Trim()
@@ -35,72 +31,78 @@ ForEach-Object {
 
     if ((Test-Path -LiteralPath $source) -and (Get-Item -LiteralPath $source).Length -gt 200) {
         Copy-Item -LiteralPath $source -Destination $_.FullName -Force
-        Write-Host "Fixed: $($_.Name)"
     } else {
-        Write-Warning "Unavailable: $($_.FullName)"
+        throw "Missing ARM64 core: $($_.Name)"
     }
 }
 ```
 
-All 23 ARM64 cores were restored successfully.
-
-Some cores are unavailable for other architectures.
-This release targets the ARM64 Anbernic RG477M.
-
 Do not commit the locally repaired library files.
 
-Reference:
-https://gitforwindows.org/symbolic-links
+## 3. Verify the native cores
 
-## 3. Configure the Android SDK
+The tested release includes 23 ARM64 emulator cores.
 
-Adjust these paths to match your installation.
+See [CORE-INVENTORY.csv](CORE-INVENTORY.csv) for SHA-256 hashes.
+
+```powershell
+Import-Csv .\CORE-INVENTORY.csv | ForEach-Object {
+    $file = Join-Path ".\lemuroid-cores\bundled-cores\src\main\jniLibs\arm64-v8a" $_.Core
+
+    if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $_.SHA256_APK) {
+        throw "Core checksum mismatch: $($_.Core)"
+    }
+}
+```
+
+Do not run the nightly core updater if reproducing this release.
+
+## 4. Configure the Android SDK
+
+Adjust paths for your installation.
 
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
 $env:ANDROID_HOME = "C:\Android\Sdk"
 
-Set-Content -Path .\local.properties -Value "sdk.dir=C:/Android/Sdk" -Encoding ASCII
+Set-Content .\local.properties "sdk.dir=C:/Android/Sdk" -Encoding ASCII
 ```
 
-Make sure the required SDK packages are installed
-and their licenses have been accepted.
-
-## 4. Build the APK
+## 5. Build the APK
 
 ```powershell
 .\gradlew.bat :lemuroid-app:assembleFreeBundleDebug "-Dorg.gradle.jvmargs=-Xmx8192m -Dfile.encoding=UTF-8" --max-workers=2 --no-parallel
 ```
 
-## 5. APK output
+## 6. APK output
 
-The generated APK is located at:
+The generated unsigned APK is located at:
 
-`lemuroid-app/build/outputs/apk/freeBundle/debug/lemuroid-app-free-bundle-debug.apk`
+`lemuroid-app/build/outputs/apk/freeBundle/debug/lemuroid-app-free-bundle-debug-unsigned.apk`
 
-## 6. Published APK checksum
+Align and sign the APK with your own key before installation.
+The project maintainer's private signing key is not distributed.
 
-SHA256:
-
-`A0D4ECA984B95E15DE526231D2076F9B85D47CE869FA5D96511A49473CEF3B96`
-
-Locally generated APKs may have different checksums
-due to signing keys and build environment differences.
+Different signing certificates cannot update the existing
+officially signed Handheld Edition installation.
 
 ## Notes
 
-- No BIOS files or game ROMs are distributed.
-- This is an experimental community modification.
-- The build procedure targets Windows and ARM64.
+- ARM64 release tested on Anbernic RG477M and AYN Odin 2.
 - Other architectures have not been validated.
+- Game ROMs and BIOS files are not included.
+- Google Drive integration is experimental.
+- Core hashes identify the tested binaries.
+- Core-specific licensing and corresponding source provenance
+  remain under review for public binary distribution.
 
 ## Credits
 
 Original Lemuroid project by Swordfish90 and contributors.
 
-RG477M modifications by oalberto52.
+Handheld Edition modifications by Moran Alberto (oalberto52).
 
-Original source:
 https://github.com/Swordfish90/Lemuroid
 
-Licensed under GPL-3.0.
+The application retains GPL-3.0 licensing.
+Third-party components retain their respective licenses.
